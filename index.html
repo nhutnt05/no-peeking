@@ -20,7 +20,8 @@ const C={ink:'#0b1230',wall:'#1d2b66',wall2:'#253679',floor:'#101a44',line:'#3a4
 
 /* ---------- tuning ---------- */
 const RATE=0.9;            // count units per second: 1 to 10 takes exactly 10 seconds
-const speed=n=>n<=5?196-n*6:Math.max(138,166-(n-5)*3); // child, px per second
+const speed=n=>SPD[Math.min(n,SPD.length)-1];
+const SPD=[132,108,116,104,100,98,95,92,89,86,83,80,77]; // child, px per second
 const PATH=[[100,950],[622,950],[622,1190],[132,1190]];
 const NIGHTS=[
  {ev:['peek'],               gap:[1.5,2.0],tell:.75,win:1.5, title:'He promised not to look.'},
@@ -51,7 +52,7 @@ const holds=new Set(); let keyHold=false;
 const rnd=(a,b)=>a+Math.random()*(b-a);
 
 function startNight(n){
-  Object.assign(S,{mode:'play',t:0,night:n,c:1,d:0,ev:null,evT:0,next:n===1?1.9:rnd(1.3,1.9),idx:0,blush:0,cool:0,
+  Object.assign(S,{mode:'play',t:0,night:n,c:1,d:0,ev:null,evT:0,wrong:0,maxC:1,lateT:0,next:n===1?1.9:rnd(1.3,1.9),idx:0,blush:0,cool:0,
     caughtN:0,hidden:false,why:'',parts:[],msg:'',msgT:0,pop:1,back:0});
   say('1');
 }
@@ -59,15 +60,18 @@ function setMsg(m,t=1.1){S.msg=m;S.msgT=t}
 function burst(px,py,col,n=14){for(let i=0;i<n;i++)S.parts.push({x:px,y:py,vx:rnd(-330,330),vy:rnd(-520,-80),t:rnd(.5,1),col,r:rnd(5,13)})}
 
 function accuse(){
-  if(S.mode!=='play'||S.hidden||S.blush>0||S.cool>0) return;
+  if(S.mode!=='play'||S.hidden||S.blush>0||S.cool>0||(!S.learned&&!S.ev)) return;
   const e=S.ev;
   if(e&&e.phase==='on'){
-    S.c=Math.max(1,S.c-2); S.back=1; S.blush=1; S.ev=null; S.caughtN++; S.total++; S.learned=true;
+    S.c=Math.max(1,S.c-1); S.back=1; S.blush=.45; S.wrong=0; S.ev=null; S.caughtN++; S.total++; S.learned=true;
     S.next=gap(); S.pop=1; S.shake=.25; burst(360,470,C.warm,18);
     setMsg(['CHEATER!','CAUGHT YOU!','NO PEEKING!','BUSTED!'][S.caughtN%4]); sfx('catch');
-  }else if(!e){
-    S.c=Math.min(9.99,S.c+1); S.cool=.6; S.pop=1; setMsg('I WASN\'T! +1',.9); sfx('wrong');
-  }else{S.cool=.4;setMsg('TOO EARLY!',.5)}
+  }else{
+    // wrong or early: each mistake in a row costs more, so mashing never pays
+    const pen=Math.min(3,++S.wrong);
+    S.c=Math.min(9.99,S.c+pen); S.cool=.5; S.pop=1; if(e){S.ev=null;S.next=gap()} // he noticed: this chance is gone
+    setMsg((e?'TOO EARLY! +':"I WASN'T! +")+pen,.8); sfx('wrong');
+  }
 }
 function gap(){const g=nightCfg(S.night).gap;return rnd(g[0],g[1])}
 function lose(why){S.mode='caught';S.t=0;S.why=why;S.shake=.5;S.ev=null;sfx('lose');say('Gotcha!')}
@@ -84,12 +88,13 @@ function update(dt){
     if(S.hidden&&S.t>2.3){
       S.mode='win';S.t=0;sfx('win');burst(132,1100,C.green,24);
       if(S.night>best){best=S.night;try{localStorage.setItem('nopeeking-best',best)}catch(e){}}
-    }else if(!S.hidden&&S.t>1.25) lose('You were still out of bed!');
+    }else if(!S.hidden&&S.t>1.25) lose('Not in bed by ten!');
   }
 }
 function play(dt){
   const cfg=nightCfg(S.night),before=Math.floor(S.c);
-  const moving=(holds.size>0||keyHold)&&!S.hidden;
+  const teachStop=!S.learned&&S.ev&&S.ev.phase==='on';
+  const moving=(holds.size>0||keyHold)&&!S.hidden&&!teachStop;
   if(moving){
     S.d+=speed(S.night)*dt;S.moveT+=dt;S.sneaked=true;
     if(S.d>=LEN){S.d=LEN;S.hidden=true;S.ev=null;S.blush=0;setMsg('HIDDEN!',1);sfx('hide');burst(132,1130,C.kid,12)}
@@ -99,21 +104,22 @@ function play(dt){
   else if(S.blush>0){S.blush-=dt;rate=0}
   else if(S.ev){
     const e=S.ev;S.evT+=dt;
-    if(e.phase==='tell'){if(S.evT>=cfg.tell){e.phase='on';S.evT=0;sfx('peek')}}
+    if(e.phase==='tell'){if(S.evT>=e.tell){e.phase='on';S.evT=0;sfx('peek')}}
     else{
-      const win=cfg.win+(S.learned?0:.8);
-      if((e.k==='peek'||e.k==='stalk')&&moving&&S.evT>.2) return lose('He saw you move!');
+      const win=cfg.win,teach=!S.learned;if(teach)rate=0; // the first peek waits for the player
+      if((e.k==='peek'||e.k==='stalk')&&moving&&S.evT>.17&&!teach) return lose('He saw you move!');
       if(e.k==='rush') rate=RATE*2.6;
-      if(S.evT>=win){
+      if(S.evT>=win&&!teach){
         if(e.k==='skip'){S.c+=2;S.pop=1;setMsg('…OOPS, SKIPPED!');sfx('wrong')}
         S.ev=null;S.next=gap();
       }
     }
   }else{
     S.next-=dt;
-    if(S.next<=0&&S.c<9.1){S.ev={k:cfg.ev[S.idx++%cfg.ev.length],phase:'tell'};S.evT=0;sfx('tell')}
+    if(S.next<=0&&S.c<9.1){let k=cfg.ev[S.idx++%cfg.ev.length];if(k==='skip'&&S.c>7.4)k='peek';S.ev={k,phase:'tell',tell:cfg.tell*(S.learned?rnd(.65,1.35):1)};S.evT=0;sfx('tell')}
   }
   S.c+=rate*dt;
+  if(!S.hidden){S.maxC=Math.max(S.maxC,S.c);if(S.c>=8){S.lateT-=dt;if(S.lateT<=0){sfx('heart');S.lateT=S.c>=9?.36:.55}}}
   const now=Math.floor(S.c);
   if(S.c>=10){S.c=10;S.pop=1;S.mode='sweep';S.t=0;S.ev=null;S.blush=0;say('Ten!');sfx('ten');return}
   if(now>before){S.pop=1;sfx('tick');if(!S.hidden)say(String(now))}
@@ -139,6 +145,7 @@ function puff(freq,len,v=.3){
 }
 function sfx(n){
   if(n==='tick'){tone(150,90,.13,'sine',.45);puff(1800,.04,.15)}
+  if(n==='heart'){tone(70,42,.13,'sine',.8);tone(62,38,.13,'sine',.6,.15)}
   if(n==='tell'){tone(300,420,.12);tone(420,300,.14,'triangle',.25,.13)}
   if(n==='peek'){tone(500,1100,.16,'triangle',.3)}
   if(n==='catch'){[523,659,784,1046].forEach((f,i)=>tone(f,f,.14,'triangle',.3,i*.06));puff(900,.25,.3)}
@@ -163,11 +170,17 @@ function txt(s,a,b,size,f=C.cream,o=C.ink,lw=size*.2,max=660){
 function line(pts,col,w){x.beginPath();pts.forEach((p,i)=>i?x.lineTo(p[0],p[1]):x.moveTo(p[0],p[1]));x.strokeStyle=col;x.lineWidth=w;x.lineCap='round';x.lineJoin='round';x.stroke()}
 
 /* background is drawn once */
-const bg=document.createElement('canvas');bg.width=W;bg.height=H;
-(function(){
+const ROOMS=[
+ ['#1d2b66','#213071','#253679','#2c3f8a','#182558','#1d2c66','#101a44','#3a4f9e'],
+ ['#14505a','#185b66','#1a6470','#20727f','#0f414b','#134b56','#0a2f38','#3f9aa0'],
+ ['#4a2466','#532a72','#5b2f7c','#69388d','#3a1b52','#43215d','#28113c','#8a56b0'],
+ ['#23523f','#285d48','#2c674f','#34765b','#1b4132','#204b3a','#112d23','#58a27f'],
+ ['#5e2340','#692948','#722d4f','#82365c','#4a1a32','#541f3a','#330f22','#b05a80']];
+function makeRoom(P,ri){
+  const bg=document.createElement('canvas');bg.width=W;bg.height=H;
   const g=bg.getContext('2d');const R=(a,b,w,h,f)=>{g.fillStyle=f;g.fillRect(a,b,w,h)};
-  R(0,0,W,H,C.wall);
-  for(let i=0;i<9;i++)R(i*84-10,0,42,H,'#213071');
+  R(0,0,W,H,P[0]);
+  for(let i=0;i<9;i++)R(i*84-10,0,42,H,P[1]);
   const gl=g.createRadialGradient(360,520,60,360,520,480);gl.addColorStop(0,'rgba(255,196,94,.38)');gl.addColorStop(1,'rgba(255,196,94,0)');g.fillStyle=gl;g.fillRect(0,0,W,H);
   // window
   R(40,330,120,170,C.ink);R(50,340,100,150,'#35509f');g.fillStyle=C.cream;g.beginPath();g.arc(112,385,24,0,TAU);g.fill();
@@ -175,17 +188,26 @@ const bg=document.createElement('canvas');bg.width=W;bg.height=H;
   // picture
   R(566,350,116,130,C.ink);R(576,360,96,110,C.warm);g.fillStyle=C.fur;g.beginPath();g.arc(624,430,34,Math.PI,0);g.fill();R(604,404,10,10,C.ink);R(634,404,10,10,C.ink);
   // floors
-  R(0,820,W,8,C.line);R(0,828,W,150,C.wall2);
-  for(let i=0;i<8;i++)R(i*96+10,850,60,90,'#2c3f8a');
-  R(0,968,W,34,C.floor);R(0,968,W,6,C.line);
-  R(0,1002,W,206,'#182558');for(let i=0;i<8;i++)R(i*96+30,1020,48,150,'#1d2c66');
-  R(0,1208,W,72,C.floor);R(0,1208,W,6,C.line);
+  R(0,820,W,8,P[7]);R(0,828,W,150,P[2]);
+  for(let i=0;i<8;i++)R(i*96+10,850,60,90,P[3]);
+  R(0,968,W,34,P[6]);R(0,968,W,6,P[7]);
+  R(0,1002,W,206,P[4]);for(let i=0;i<8;i++)R(i*96+30,1020,48,150,P[5]);
+  R(0,1208,W,72,P[6]);R(0,1208,W,6,P[7]);
   // ladder
-  R(578,960,88,52,'#182558');R(584,940,10,272,C.warm);R(652,940,10,272,C.warm);for(let i=0;i<9;i++)R(590,958+i*28,66,8,'#d99a3c');
+  R(578,960,88,52,P[4]);R(584,940,10,272,C.warm);R(652,940,10,272,C.warm);for(let i=0;i<9;i++)R(590,958+i*28,66,8,'#d99a3c');
   // small props
   R(300,1150,70,58,'#7c4fb0');R(312,1162,46,34,'#a57ae0');
   g.fillStyle=C.green;g.beginPath();g.arc(430,1190,18,0,TAU);g.fill();g.fillStyle='#4fb67c';g.fillRect(412,1186,36,8);
-})();
+  // shelf clutter grows every night, evidence of earlier rounds
+  const cols=[C.fur,C.warm,C.green,C.kid,'#8fe3ff'];
+  for(let i=0;i<ri*3;i++){const px=300+(i*83)%250,h=26+(i*37)%34;R(px,1208-h,24,h,cols[i%5]);R(px+5,1208-h+7,14,5,C.cream)}
+  for(let i=0;i<ri*2;i++){g.fillStyle=cols[(i+2)%5];g.beginPath();g.arc(30+((i*151)%520),956,12,0,TAU);g.fill()}
+  // party bunting on the later nights
+  if(ri>1)for(let i=0;i<10;i++){const px=i*76,py=300+Math.sin(i/9*Math.PI)*26;g.fillStyle=cols[i%5];g.beginPath();g.moveTo(px,py);g.lineTo(px+44,py);g.lineTo(px+22,py+42);g.fill()}
+  return bg;
+}
+const rooms=ROOMS.map(makeRoom);
+
 
 function drawBed(){
   // hiding place: a blanket fort on the lower floor
@@ -220,7 +242,8 @@ function drawMonster(){
   if(on&&k==='rush'){by=Math.sin(t*34)*12}
   if(laugh){by=Math.abs(Math.sin(t*9))*-22}
   if(blush)sx=.94;
-  x.save();x.translate(360,560+by);x.scale(sx*(1+S.pop*.02),1/sx*(1-S.pop*.02));
+  const late=S.mode==='play'&&!S.hidden?Math.max(0,Math.min(1,(S.c-7.6)/1.6)):0;
+  x.save();x.translate(360,560+by+late*26);x.scale(1+late*.13,1+late*.13);x.scale(sx*(1+S.pop*.02),1/sx*(1-S.pop*.02));
   // shadow and body with fur edge
   el(0,262-by,220,22,'rgba(8,12,36,.5)');
   const body=(o,col)=>{x.beginPath();const n=44;for(let i=0;i<=n;i++){const a=i/n*TAU,r=i%2?1:.94,px=Math.cos(a)*(212+o)*r*(1+.1*Math.sin(a)),py=Math.sin(a)*(250+o)*r+6;i?x.lineTo(px,py):x.moveTo(px,py)}x.closePath();x.fillStyle=col;x.fill()};
@@ -293,27 +316,31 @@ function panel(a,b,w,h){rr(a+7,b+9,w,h,28,'rgba(6,9,30,.6)');rr(a,b,w,h,28,C.ink
 function draw(){
   x.save();x.setTransform(cv.width/W,0,0,cv.height/H,0,0);
   if(S.shake>0)x.translate(rnd(-9,9)*S.shake*2,rnd(-9,9)*S.shake*2);
-  x.drawImage(bg,0,0,W,H);
+  x.drawImage(rooms[(S.night-1)%5],0,0,W,H);
   if(S.mode==='title'){
-    x.save();x.translate(0,40);drawMonster();x.restore();drawBed();drawKid();
-    txt('NO PEEKING!',360,118,86,C.kid,C.ink,24);txt('He counts to ten. He cheats.',360,206,34,C.cream);
-    panel(60,880,600,300);txt('HOLD to sneak to bed',360,934,36,C.cream,null,0,550);txt('FREEZE when he peeks',360,988,36,C.cream,null,0,550);txt('TAP HIM to catch him cheating',360,1042,36,C.warm,null,0,550);
-    button('TAP TO START',1124);if(best)txt('Best: night '+best,360,1228,30);
+    drawMonster();drawBed();drawKid();
+    txt('NO PEEKING!',360,118,86,C.kid,C.ink,24);txt('He counts to ten. He cheats.',360,204,34,C.cream);
+txt('HOLD HERE TO SNEAK',400,1085+Math.sin(S.time*5)*6,42,C.kid,C.ink,14,400);
+    if(best)txt('Best: night '+best,360,1246,28);
   }else{
+    const late=S.mode==='play'&&!S.hidden?Math.max(0,Math.min(1,(S.c-7.6)/1.6)):0;
+    if(late){x.fillStyle='rgba(120,8,30,'+(late*(.42+.14*Math.sin(S.time*(S.c>=9?17:11))))+')';x.fillRect(-20,-20,W+40,H+40);x.translate(rnd(-4,4)*late,rnd(-4,4)*late)}
     drawNumber();drawMonster();drawBed();drawKid();lantern();
     txt('NIGHT '+S.night,96,48,30,C.cream,C.ink,8,160);
     if(S.mode==='play'){
       if(S.t<2.1&&!S.msgT){panel(90,728,540,74);txt(nightCfg(S.night).title,360,766,32,C.cream,null,0,500)}
       const on=S.ev&&S.ev.phase==='on';
       if(S.night===1&&!S.sneaked)txt('HOLD TO SNEAK',420,1090,48,C.kid);
-      if(on&&!S.learned){txt('TAP HIM!',360,785+Math.sin(S.time*14)*8,74,C.kid,C.ink,18);if(S.ev.k==='peek'||S.ev.k==='stalk')txt('LET GO! FREEZE!',400,1090,44,C.fur)}
-      if(S.msgT>0)txt(S.msg,360,300,58,S.msg.includes('+1')||S.msg.includes('OOPS')?C.fur:C.kid,C.ink,16);
+      if(on&&!S.learned){const h=holds.size>0||keyHold;
+        if(h)txt('LET GO!',400,1090+Math.sin(S.time*14)*6,76,C.fur,C.ink,20,420);
+        else txt('NOW TAP HIM!',360,785+Math.sin(S.time*14)*8,74,C.kid,C.ink,18)}
+      if(S.msgT>0)txt(S.msg,360,300,58,S.msg.includes('+')||S.msg.includes('OOPS')?C.fur:C.kid,C.ink,16);
     }
     if(S.mode==='sweep')txt('READY OR NOT!',360,292,60,C.warm,C.ink,16);
     if(S.mode==='win'){panel(60,830,600,350);txt('SAFE!',360,900,92,C.green,null);
       txt('Cheats caught: '+S.caughtN,360,982,36,C.cream,null);txt(S.night===5?'You beat all 5 nights!':'Night '+S.night+' survived',360,1032,32,C.cream,null);button(S.night===5?'ENDLESS MODE':'NEXT NIGHT',1112,C.green)}
     if(S.mode==='caught'){panel(60,830,600,350);txt('GOTCHA!',360,900,88,C.fur,null);
-      txt(S.why,360,980,34,C.cream,null,0,540);txt('Cheats caught: '+S.caughtN,360,1030,32,C.cream,null);button('TRY AGAIN',1112)}
+      txt(S.why,360,972,36,C.cream,null,0,540);txt(S.why.includes('move')?'Let go BEFORE his eye opens.':'TAP him mid-cheat to turn back the count.',360,1026,29,C.warm,null,0,550);button('TRY AGAIN',1112)}
   }
   for(const p of S.parts){x.globalAlpha=Math.min(1,p.t*2);x.fillStyle=p.col;x.fillRect(p.x-p.r/2,p.y-p.r/2,p.r,p.r)}x.globalAlpha=1;
   // mute
@@ -324,19 +351,19 @@ function draw(){
 
 /* ---------- input ---------- */
 function advance(){
-  if(S.mode==='title'){startNight(1);return true}
-  if(S.mode==='win'&&S.t>.5){startNight(S.night+1);return true}
-  if(S.mode==='caught'&&S.t>.5){startNight(S.night);return true}
+  if(S.mode==='title'){startNight(1);return false}
+  if(S.mode==='win'&&S.t>.6){startNight(S.night+1);return true}
+  if(S.mode==='caught'&&S.t>.9){startNight(S.night);return true}
   return S.mode!=='play';
 }
-cv.addEventListener('pointerdown',e=>{
+window.addEventListener('pointerdown',e=>{
   e.preventDefault();audioOn();
   const r=cv.getBoundingClientRect(),px=(e.clientX-r.left)/r.width*W,py=(e.clientY-r.top)/r.height*H;
-  if(px>620&&py<100){S.muted=!S.muted;if(S.muted&&window.speechSynthesis)speechSynthesis.cancel();return}
+  if(px>620&&px<720&&py>0&&py<100){S.muted=!S.muted;if(S.muted&&window.speechSynthesis)speechSynthesis.cancel();return}
   if(advance())return;
-  if(py>210&&py<826)accuse();else{holds.add(e.pointerId);try{cv.setPointerCapture(e.pointerId)}catch(_){}}
+  if(py>=826)holds.add(e.pointerId);else if(py>210)accuse();
 });
-const up=e=>holds.delete(e.pointerId);
+const up=e=>{holds.delete(e.pointerId);audioOn()};
 for(const n of['pointerup','pointercancel','lostpointercapture'])window.addEventListener(n,up);
 window.addEventListener('blur',()=>{holds.clear();keyHold=false});
 window.addEventListener('contextmenu',e=>e.preventDefault());
