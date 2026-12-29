@@ -85,7 +85,7 @@ function update(dt){
   S.pop=Math.max(0,S.pop-dt*4);S.back=Math.max(0,S.back-dt*1.4);
   for(const p of S.parts){p.t-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=1300*dt}
   S.parts=S.parts.filter(p=>p.t>0);
-  swapStep(dt);
+  swapStep(dt);music(dt);
   if(S.mode==='play') play(dt);
   else if(S.mode==='sweep'){
     if(S.hidden&&S.t>2.3){
@@ -131,18 +131,18 @@ function play(dt){
 /* ---------- sound ---------- */
 let ac=null,master=null,noiseBuf=null;
 function audioOn(){
-  if(!ac){try{ac=new (window.AudioContext||window.webkitAudioContext)();master=ac.createGain();master.gain.value=.5;master.connect(ac.destination);
+  if(!ac){try{ac=new (window.AudioContext||window.webkitAudioContext)();master=ac.createGain();master.gain.value=.5;master.connect(ac.destination);musicGain=ac.createGain();musicGain.gain.value=1.1;musicGain.connect(master);
     noiseBuf=ac.createBuffer(1,ac.sampleRate*.4,ac.sampleRate);const d=noiseBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;}catch(e){ac=null}}
-  if(ac&&ac.state==='suspended')ac.resume().catch(()=>{});
+  if(ac&&ac.state!=='running')ac.resume().catch(()=>{});
 }
 function tone(f,f2,len,type='triangle',v=.3,del=0){
-  if(!ac||S.muted)return;const t=ac.currentTime+del,o=ac.createOscillator(),g=ac.createGain();
+  if(!ac||ac.state!=='running'||S.muted)return;const t=ac.currentTime+del,o=ac.createOscillator(),g=ac.createGain();
   o.type=type;o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(Math.max(20,f2),t+len);
   g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(v,t+.012);g.gain.exponentialRampToValueAtTime(.0001,t+len);
   o.connect(g).connect(master);o.start(t);o.stop(t+len+.02);
 }
 function puff(freq,len,v=.3){
-  if(!ac||S.muted)return;const t=ac.currentTime,s=ac.createBufferSource(),f=ac.createBiquadFilter(),g=ac.createGain();
+  if(!ac||ac.state!=='running'||S.muted)return;const t=ac.currentTime,s=ac.createBufferSource(),f=ac.createBiquadFilter(),g=ac.createGain();
   s.buffer=noiseBuf;f.type='bandpass';f.frequency.value=freq;g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.0001,t+len);
   s.connect(f).connect(g).connect(master);s.start(t);s.stop(t+len);
 }
@@ -162,6 +162,49 @@ function sfx(n){
 function say(s,pitch=.2){
   if(S.muted||!('speechSynthesis' in window))return;
   try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(s);u.lang='en-US';u.pitch=pitch;u.rate=1.15;speechSynthesis.speak(u)}catch(e){}
+}
+
+/* ---------- music ----------
+   The count is the beat: one number = eight steps, so a rushed count rushes the tune, and it falls
+   silent whenever somebody is looking. The chords follow the number and grow tense from 8. */
+const TUNE=[[69,0,72,0,76,0,75,76],[0,0,72,0,69,0,0,0],[74,0,77,0,81,0,80,81],[0,0,76,0,72,0,69,0],[71,0,76,0,80,0,79,80],
+  [0,0,76,0,74,0,71,0],[77,0,76,77,81,0,77,0],[80,0,77,0,74,0,71,0],[71,74,77,80,71,74,77,80]];
+// sounded an octave up, because phone speakers cannot play deep bass
+const BASS=[[45,52],[45,40],[50,45],[45,52],[40,47],[40,44],[41,48],[47,41],[40,40]];
+const KEYS=[0,2,-2,3,5];
+let musicGain=null,mStep=-1,mTime=0;
+function note(m,len,type,v,cut){
+  if(!musicGain)return;
+  const t=ac.currentTime,o=ac.createOscillator(),f=ac.createBiquadFilter(),g=ac.createGain();
+  o.type=type;o.frequency.value=440*Math.pow(2,(m-69)/12);f.type='lowpass';f.frequency.setValueAtTime(cut,t);f.frequency.exponentialRampToValueAtTime(cut*.25,t+len);
+  g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(v,t+.006);g.gain.exponentialRampToValueAtTime(.0001,t+len);
+  o.connect(f).connect(g).connect(musicGain);o.start(t);o.stop(t+len+.02);
+}
+function music(dt){
+  const m=S.mode,swap=m==='swap',live=m==='play'||swap;
+  let step,hush=false,odd=0,vol=1;
+  if(live){
+    if(S.hidden)return;
+    const e=S.ev;
+    if(swap?S.st==='look'||S.st==='shock':e&&e.phase==='on'&&(e.k==='peek'||e.k==='stalk'))return; // somebody is looking: freeze!
+    hush=swap?S.st==='tell':!!e&&e.phase==='tell';
+    if(e&&e.k==='skip'&&e.phase==='on')odd=.6; // out of tune: he is up to something
+    step=Math.floor((S.c-1)*8);
+  }else{
+    if(m==='sweep'||m==='swapten'||(m!=='title'&&S.t<1.4))return;
+    mTime+=dt*6;step=Math.floor(mTime)%56;vol=.6;
+  }
+  if(step===mStep)return;
+  mStep=step;
+  if(!ac||ac.state!=='running'||S.muted)return;
+  const n=Math.max(0,Math.min(8,Math.floor(step/8))),i=((step%8)+8)%8,major=swap||m==='end',up=swap||m==='end'?7:KEYS[(S.night-1)%5];
+  const key=q=>{const p=q%12;return q+(major&&(p===0||p===5||p===7)?1:0)+up};
+  if(i%4===0)note(key(BASS[n][i/4])+12,.2,'triangle',.4*vol,1600);
+  if(hush){if(i%2===0)note(key(BASS[n][0])+12,.07,'triangle',.16*vol,700);return}
+  const q=TUNE[n][i];
+  if(q)note(key(q)+odd,major?.16:.13,major?'square':'triangle',(major?.1:.26)*vol,major?1800:2600);
+  if(live&&n>=7&&i%2)note(key(TUNE[n][i-1]||71)+12,.06,'triangle',.12,3000);
+  if(i%4===2||live&&n>=4&&i%2)puff(6500,.025,.05*vol);
 }
 
 /* ---------- drawing helpers ---------- */
