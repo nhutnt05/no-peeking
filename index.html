@@ -21,19 +21,21 @@ const C={ink:'#0b1230',wall:'#1d2b66',wall2:'#253679',floor:'#101a44',line:'#3a4
 /* ---------- tuning ---------- */
 const RATE=0.9;            // count units per second: 1 to 10 takes exactly 10 seconds
 const speed=n=>SPD[Math.min(n,SPD.length)-1];
-const SPD=[132,108,116,104,100,98,95,92,89,86,83,80,77]; // child, px per second
+// child, px per second. Tuned with simulated players so each night is a little harder than the last
+const SPD=[138,123,126,112,110,107,105,103,101,99,97,95,94,92,91,90,88,87,86,85,84,83];
+const MERCY=.04;           // every loss on a night makes the retry this much faster, up to 4 times
 const PATH=[[100,950],[622,950],[622,1190],[132,1190]];
 const NIGHTS=[
  {ev:['peek'],               gap:[1.5,2.0],tell:.75,win:1.5, title:'He promised not to look.'},
  {ev:['skip','peek'],        gap:[1.3,1.8],tell:.65,win:1.25,title:'He is bad at numbers.'},
- {ev:['rush','peek'],        gap:[1.2,1.7],tell:.6, win:1.15,title:'He is in a hurry.'},
+ {ev:['rush','peek'],        gap:[1.2,1.7],tell:.6, win:1.15,rush:1.8,title:'He is in a hurry.'},
  {ev:['stalk','peek','skip'],gap:[1.1,1.6],tell:.55,win:1.1, title:'What is under the hat?'},
- {ev:['peek','rush','stalk','skip'],gap:[.9,1.4],tell:.5,win:1.0,title:'He cheats at everything.'}
+ {ev:['peek','rush','stalk','skip'],gap:[.9,1.4],tell:.52,win:1.0,rush:2.1,title:'He cheats at everything.'}
 ];
 function nightCfg(n){
   if(n<=5) return NIGHTS[n-1];
-  const k=Math.min(1,(n-5)/12);
-  return {ev:['peek','rush','stalk','skip'],gap:[.9-.35*k,1.4-.5*k],tell:.5-.14*k,win:1-.3*k,title:'He never learns.'};
+  const k=Math.min(1,(n-5)/15);
+  return {ev:['peek','rush','stalk','skip'],gap:[.9-.2*k,1.4-.35*k],tell:.52-.07*k,win:1-.15*k,rush:2.1+.5*k,title:'He never learns.'};
 }
 const LEN=PATH.slice(1).reduce((s,p,i)=>s+Math.hypot(p[0]-PATH[i][0],p[1]-PATH[i][1]),0);
 function posAt(d){
@@ -46,13 +48,13 @@ function posAt(d){
 
 /* ---------- state ---------- */
 let best=0; try{best=+localStorage.getItem('nopeeking-best')||0}catch(e){}
-const S={mode:'title',t:0,time:0,night:1,c:1,d:0,ev:null,evT:0,next:2,idx:0,blush:0,cool:0,caughtN:0,hidden:false,
+const S={mode:'title',t:0,time:0,night:1,c:1,d:0,ev:null,evT:0,next:2,idx:0,blush:0,cool:0,caughtN:0,fails:0,hidden:false,
   why:'',moveT:0,shake:0,flash:0,pop:0,back:0,parts:[],msg:'',msgT:0,total:0,muted:false,learned:false,sneaked:false};
 const holds=new Set(); let keyHold=false;
 const rnd=(a,b)=>a+Math.random()*(b-a);
 
 function startNight(n){
-  Object.assign(S,{mode:'play',t:0,night:n,c:1,d:0,ev:null,evT:0,wrong:0,maxC:1,lateT:0,next:n===1?1.9:rnd(1.3,1.9),idx:0,blush:0,cool:0,
+  Object.assign(S,{mode:'play',t:0,night:n,c:1,d:0,ev:null,evT:0,wrong:0,fails:S.mode==='caught'?S.fails+1:0,maxC:1,lateT:0,next:n===1?1.9:rnd(1.3,1.9),idx:0,blush:0,cool:0,
     caughtN:0,hidden:false,why:'',parts:[],msg:'',msgT:0,pop:1,back:0});
   say('1');
 }
@@ -69,7 +71,7 @@ function accuse(){
   }else{
     // wrong or early: each mistake in a row costs more, so mashing never pays
     const pen=Math.min(3,++S.wrong);
-    S.c=Math.min(9.99,S.c+pen); S.cool=.5; S.pop=1; if(e){S.ev=null;S.next=gap()} // he noticed: this chance is gone
+    S.c=Math.min(9.99,S.c+pen); S.cool=.5; S.pop=1; if(e&&e.k!=='peek'&&e.k!=='stalk'){S.ev=null;S.next=gap()} // skip and rush are called off, but an eye still opens: freeze!
     setMsg((e?'TOO EARLY! +':"I WASN'T! +")+pen,.8); sfx('wrong');
   }
 }
@@ -96,7 +98,7 @@ function play(dt){
   const teachStop=!S.learned&&S.ev&&S.ev.phase==='on';
   const moving=(holds.size>0||keyHold)&&!S.hidden&&!teachStop;
   if(moving){
-    S.d+=speed(S.night)*dt;S.moveT+=dt;S.sneaked=true;
+    S.d+=speed(S.night)*(1+MERCY*Math.min(4,S.fails))*dt;S.moveT+=dt;S.sneaked=true;
     if(S.d>=LEN){S.d=LEN;S.hidden=true;S.ev=null;S.blush=0;setMsg('HIDDEN!',1);sfx('hide');burst(132,1130,C.kid,12)}
   }
   let rate=RATE;
@@ -108,7 +110,7 @@ function play(dt){
     else{
       const win=cfg.win,teach=!S.learned;if(teach)rate=0; // the first peek waits for the player
       if((e.k==='peek'||e.k==='stalk')&&moving&&S.evT>.17&&!teach) return lose('He saw you move!');
-      if(e.k==='rush') rate=RATE*2.6;
+      if(e.k==='rush') rate=RATE*cfg.rush;
       if(S.evT>=win&&!teach){
         if(e.k==='skip'){S.c+=2;S.pop=1;setMsg('…OOPS, SKIPPED!');sfx('wrong')}
         S.ev=null;S.next=gap();
@@ -116,7 +118,7 @@ function play(dt){
     }
   }else{
     S.next-=dt;
-    if(S.next<=0&&S.c<9.1){let k=cfg.ev[S.idx++%cfg.ev.length];if(k==='skip'&&S.c>7.4)k='peek';S.ev={k,phase:'tell',tell:cfg.tell*(S.learned?rnd(.65,1.35):1)};S.evT=0;sfx('tell')}
+    if(S.next<=0&&S.c<9.1){let k=cfg.ev[S.idx++%cfg.ev.length];if(k==='skip'&&S.c>7.4)k='peek';S.ev={k,phase:'tell',tell:cfg.tell*(S.learned?rnd(.8,1.6):1)};S.evT=0;sfx('tell')}
   }
   S.c+=rate*dt;
   if(!S.hidden){S.maxC=Math.max(S.maxC,S.c);if(S.c>=8){S.lateT-=dt;if(S.lateT<=0){sfx('heart');S.lateT=S.c>=9?.36:.55}}}
