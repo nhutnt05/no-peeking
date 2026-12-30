@@ -11,6 +11,7 @@ canvas{position:fixed;inset:0;margin:auto;display:block;touch-action:none;-webki
 </head>
 <body>
 <canvas id="c" width="720" height="1280" aria-label="No Peeking! Hold to sneak, tap the monster when he peeks."></canvas>
+<script src="voice.js"></script>
 <script>
 'use strict';
 const cv=document.getElementById('c'),x=cv.getContext('2d'),W=720,H=1280,TAU=Math.PI*2;
@@ -76,7 +77,7 @@ function accuse(){
   }
 }
 function gap(){const g=nightCfg(S.night).gap;return rnd(g[0],g[1])}
-function lose(why){S.mode='caught';S.t=0;S.why=why;S.shake=.5;S.ev=null;sfx('lose');say('Gotcha!')}
+function lose(why){S.mode='caught';S.t=0;S.why=why;S.shake=.5;S.ev=null;sfx('lose');say('gotcha')}
 
 /* ---------- simulation ---------- */
 function update(dt){
@@ -124,8 +125,8 @@ function play(dt){
   S.c+=rate*dt;
   if(!S.hidden){S.maxC=Math.max(S.maxC,S.c);if(S.c>=8){S.lateT-=dt;if(S.lateT<=0){sfx('heart');S.lateT=S.c>=9?.36:.55}}}
   const now=Math.floor(S.c);
-  if(S.c>=10){S.c=10;S.pop=1;S.mode='sweep';S.t=0;S.ev=null;S.blush=0;say('Ten!');sfx('ten');return}
-  if(now>before){S.pop=1;sfx('tick');if(!S.hidden)say(String(now))}
+  if(S.c>=10){S.c=10;S.pop=1;S.mode='sweep';S.t=0;S.ev=null;S.blush=0;say(S.hidden?'ready':'10');sfx('ten');return}
+  if(now>before){S.pop=1;sfx('tick');if(!S.hidden)say(String(now),'m',S.ev&&S.ev.k==='rush'&&S.ev.phase==='on'?1.25:1)}
 }
 
 /* ---------- sound ---------- */
@@ -133,7 +134,7 @@ let ac=null,master=null,noiseBuf=null;
 function audioOn(){
   if(!ac){try{ac=new (window.AudioContext||window.webkitAudioContext)();master=ac.createGain();master.gain.value=.5;master.connect(ac.destination);musicGain=ac.createGain();musicGain.gain.value=1.1;musicGain.connect(master);
     noiseBuf=ac.createBuffer(1,ac.sampleRate*.4,ac.sampleRate);const d=noiseBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;}catch(e){ac=null}}
-  if(ac&&ac.state!=='running')ac.resume().catch(()=>{});
+  if(ac&&ac.state!=='running')ac.resume().then(saidLate).catch(()=>{});
 }
 function tone(f,f2,len,type='triangle',v=.3,del=0){
   if(!ac||ac.state!=='running'||S.muted)return;const t=ac.currentTime+del,o=ac.createOscillator(),g=ac.createGain();
@@ -159,10 +160,37 @@ function sfx(n){
   if(n==='lose'){[392,370,349,262].forEach((f,i)=>tone(f,f*.95,.24,'triangle',.35,i*.17))}
   if(n==='win'){[523,587,659,784,1046].forEach((f,i)=>tone(f,f,.2,'triangle',.3,i*.09))}
 }
-function say(s,pitch=.2){
-  if(S.muted||!('speechSynthesis' in window))return;
-  try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(s);u.lang='en-US';u.pitch=pitch;u.rate=1.15;speechSynthesis.speak(u)}catch(e){}
+/* the counting voices: clips from voice.js, m = the monster, k = the child.
+   A line without a clip falls back to the browser's own speech. */
+const LINES={ready:'Ten! Ready or not!',cheater:'Cheater!',gotcha:'Gotcha!',night:'Night night!'};
+const clips={};let talk=null,queued=null;
+{ // decoded at load, before the first touch, so the very first "one" is ready in time
+  const V=window.VOICE,A=window.OfflineAudioContext||window.webkitOfflineAudioContext;
+  if(V&&A){const d=new A(1,1,44100);
+    for(const who in V)for(const k in V[who])try{
+      const p=d.decodeAudioData(Uint8Array.from(atob(V[who][k]),c=>c.charCodeAt(0)).buffer,b=>{clips[who+k]=b},()=>{});
+      if(p&&p.catch)p.catch(()=>{});
+    }catch(e){}}
 }
+function shutUp(){
+  queued=null;
+  if(talk){const t=ac.currentTime;talk.g.gain.setTargetAtTime(0,t,.012);try{talk.s.stop(t+.07)}catch(e){}talk=null}
+  if(window.speechSynthesis)try{speechSynthesis.cancel()}catch(e){}
+}
+function say(k,who='m',rate=1){
+  if(S.muted)return;
+  shutUp();
+  const b=clips[who+k];
+  if(!b){
+    if(window.speechSynthesis)try{const u=new SpeechSynthesisUtterance(LINES[k]||k);u.lang='en-US';u.pitch=who==='m'?.2:1.7;u.rate=1.15;speechSynthesis.speak(u)}catch(e){}
+    return;
+  }
+  if(!ac)return;
+  if(ac.state!=='running'){queued={k,who,rate,at:performance.now()};return} // said as soon as the browser allows sound
+  const s=ac.createBufferSource(),g=ac.createGain();
+  s.buffer=b;s.playbackRate.value=rate;g.gain.value=1;s.connect(g).connect(master);s.start();talk={s,g};
+}
+function saidLate(){const q=queued;queued=null;if(q&&performance.now()-q.at<850)say(q.k,q.who,q.rate)}
 
 /* ---------- music ----------
    The count is the beat: one number = eight steps, so a rushed count rushes the tune, and it falls
@@ -409,9 +437,9 @@ function startSwap(){
   if(S.teach===undefined)S.teach=0; // 0: hold to peek, 1: let go, 2: skip a number, 3: knows it all
   sayKid('1');
 }
-function sayKid(s){say(s,1.7)}
+function sayKid(s){say(s,'k')}
 function turn(st,r){S.st=st;S.stT=0;S.stL=r?rnd(r[0],r[1]):0}
-function bust(m){S.c=Math.max(1,S.c-2);S.back=1;S.shut=.9;S.lock=true;S.pop=1;S.shake=.3;setMsg(m);sfx('wrong');say('Cheater!');S.stL=Math.max(S.stL,S.stT+.7)}
+function bust(m){S.c=Math.max(1,S.c-2);S.back=1;S.shut=.9;S.lock=true;S.pop=1;S.shake=.3;setMsg(m);sfx('wrong');say('cheater');S.stL=Math.max(S.stL,S.stT+.7)}
 function skipNumber(){
   if(S.mode!=='swap'||S.teach<2||S.cool>0||S.shut>0)return;
   if(S.st==='look'){S.cool=.4;return bust('I HEARD THAT! -2')}
@@ -432,7 +460,7 @@ function swapPlay(dt){
     const slow=S.teach===0;if(slow)rate=0; // the first tiptoe waits for the player
     S.d=slow?Math.min(300,S.d+50*dt):S.d+SW.v*(1-SW.mercy*Math.min(4,S.fails))*dt;S.moveT+=dt;
     S.stepT-=dt;if(S.stepT<=0){S.stepT=.2;sfx('step')}
-    if(S.d>=LEN){S.d=LEN;S.mode='swaplost';S.t=0;S.shake=.4;sfx('lose');say('Night night!');return}
+    if(S.d>=LEN){S.d=LEN;S.mode='swaplost';S.t=0;S.shake=.4;sfx('lose');say('night');return}
     if(S.peekT>.1&&S.stT>.08){S.d=Math.max(0,S.d-SW.back);S.cheats++;S.shake=.2;setMsg(['SAW YOU!','I SEE YOU!','FREEZE!','NICE TRY!'][S.cheats%4],.8);sfx('catch');
       const p=posAt(S.d);burst(p.x,p.y-60,C.warm,12);if(S.teach===0)S.teach=1;turn('shock')}
     else if(!slow&&S.stT>=S.stL){turn('tell',SW.tell);sfx('tell')}
@@ -450,7 +478,7 @@ function swapPlay(dt){
   }
   S.c+=rate*dt;
   const now=Math.floor(S.c);
-  if(S.c>=10){S.c=10;S.pop=1;S.mode='swapten';S.t=0;S.dark=0;sfx('ten');sayKid('Ten! Ready or not!');return}
+  if(S.c>=10){S.c=10;S.pop=1;S.mode='swapten';S.t=0;S.dark=0;sfx('ten');sayKid('ready');return}
   if(now>before){S.pop=1;sfx('tick');sayKid(String(now))}
 }
 function swapStep(dt){
@@ -567,7 +595,7 @@ function advance(){
 window.addEventListener('pointerdown',e=>{
   e.preventDefault();audioOn();
   const r=cv.getBoundingClientRect(),px=(e.clientX-r.left)/r.width*W,py=(e.clientY-r.top)/r.height*H;
-  if(px>620&&px<720&&py>0&&py<100){S.muted=!S.muted;if(S.muted&&window.speechSynthesis)speechSynthesis.cancel();return}
+  if(px>620&&px<720&&py>0&&py<100){S.muted=!S.muted;if(S.muted)shutUp();return}
   if(S.mode==='title'&&px>0&&px<300&&py>0&&py<92){S.skipped=true;startSwap();return}
   if(advance())return;
   if(py>=826)holds.add(e.pointerId);else if(S.mode==='swap')skipNumber();else if(py>210)accuse();
