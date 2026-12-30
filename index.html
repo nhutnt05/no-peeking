@@ -7,14 +7,31 @@
 <style>
 html,body{margin:0;height:100%;background:#0b1230;overflow:hidden;touch-action:none;overscroll-behavior:none}
 canvas{position:fixed;inset:0;margin:auto;display:block;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#who{position:fixed;left:0;top:0;width:560px;height:330px;box-sizing:border-box;padding:26px 30px;margin:0;border-radius:28px;background:#0b1230;box-shadow:7px 9px 0 rgba(6,9,30,.6);
+  transform-origin:0 0;text-align:center;color:#fff1cf;font:900 36px "Arial Black","Arial Rounded MT Bold",Impact,system-ui,sans-serif;touch-action:manipulation}
+#who[hidden]{display:none}
+#who.new{pointer-events:none}
+#who label{display:block;line-height:44px}
+#who input{display:block;box-sizing:border-box;width:100%;height:80px;margin:12px 0 10px;border:6px solid #ffc45e;border-radius:18px;background:#fff1cf;color:#0b1230;font:inherit;text-align:center;outline:0}
+#who input:focus{border-color:#ffe14f}
+#who input::placeholder{color:#8a83a0}
+#who button{width:100%;height:84px;border:0;border-radius:26px;background:#7df0a8;color:#0b1230;font:inherit;font-size:40px;cursor:pointer}
+#who p{margin:8px 0 0;font:700 21px/26px system-ui,sans-serif;color:#ffc45e}
 </style>
 </head>
 <body>
 <canvas id="c" width="720" height="1280" aria-label="No Peeking! Hold to sneak, tap the monster when he peeks."></canvas>
+<form id="who" autocomplete="off" hidden>
+<label for="name">WHO GOES THERE?</label>
+<input id="name" type="text" maxlength="14" placeholder="Your name" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="go">
+<button type="submit">PLAY</button>
+<p>For your certificate. Blank is fine too.</p>
+</form>
 <script src="voice.js"></script>
 <script>
 'use strict';
-const cv=document.getElementById('c'),x=cv.getContext('2d'),W=720,H=1280,TAU=Math.PI*2;
+let x=document.getElementById('c').getContext('2d'); // swapped for a moment when the certificate is saved as a picture
+const cv=x.canvas,W=720,H=1280,TAU=Math.PI*2;
 const FONT='"Arial Black","Arial Rounded MT Bold",Impact,system-ui,sans-serif';
 const C={ink:'#0b1230',wall:'#1d2b66',wall2:'#253679',floor:'#101a44',line:'#3a4f9e',warm:'#ffc45e',cream:'#fff1cf',
   fur:'#ff6b57',fur2:'#d9483f',belly:'#ffb199',mouth:'#5a1230',kid:'#ffe14f',skin:'#ffd9b0',green:'#7df0a8'};
@@ -225,7 +242,7 @@ function music(dt){
   if(step===mStep)return;
   mStep=step;
   if(!ac||ac.state!=='running'||S.muted)return;
-  const n=Math.max(0,Math.min(8,Math.floor(step/8))),i=((step%8)+8)%8,major=swap||m==='end',up=swap||m==='end'?7:KEYS[(S.night-1)%5];
+  const n=Math.max(0,Math.min(8,Math.floor(step/8))),i=((step%8)+8)%8,won=m==='end'||m==='cert',major=swap||won,up=major?7:KEYS[(S.night-1)%5];
   const key=q=>{const p=q%12;return q+(major&&(p===0||p===5||p===7)?1:0)+up};
   if(i%4===0)note(key(BASS[n][i/4])+12,.2,'triangle',.4*vol,1600);
   if(hush){if(i%2===0)note(key(BASS[n][0])+12,.07,'triangle',.16*vol,700);return}
@@ -310,7 +327,7 @@ function drawKid(){
 }
 function drawMonster(){
   const e=S.ev,k=e&&e.k,tell=e&&e.phase==='tell',on=e&&e.phase==='on',t=S.time;
-  const seek=S.mode==='sweep'||S.mode==='win',laugh=S.mode==='caught'||S.mode==='end',blush=S.blush>0,title=S.mode==='title';
+  const seek=S.mode==='sweep'||S.mode==='win',laugh=S.mode==='caught'||S.mode==='end'||S.mode==='cert',blush=S.blush>0,title=S.mode==='title';
   const peek=on&&k==='peek'||(title&&Math.sin(t*1.5)>.35);
   let by=Math.sin(t*2.4)*5,sx=1;
   if(tell)by+=Math.sin(t*45)*3;
@@ -349,7 +366,7 @@ function drawMonster(){
   if(blush||title){el(-138,-6,30,17,'rgba(255,255,255,.35)');el(138,-6,30,17,'rgba(255,255,255,.35)')}
   if(blush){const y=-150+((1-S.blush)*70);x.beginPath();x.moveTo(176,y-24);x.quadraticCurveTo(200,y+14,176,y+18);x.quadraticCurveTo(152,y+14,176,y-24);x.fillStyle='#8fe3ff';x.fill()}
   // arms: paws cover the eyes, one slides down when he peeks
-  for(const s of[-1,1]){
+  if(S.mode!=='cert')for(const s of[-1,1]){ // on the certificate screen his paws hold the paper
     let hx=s*76,hy=ey+2,rot=0;
     if(open){hx=s*(laugh?232:210);hy=laugh?-60+Math.sin(t*18+s)*20:70}
     else if(peek&&s===1){hx=108;hy=ey+92;rot=.3}
@@ -396,10 +413,11 @@ function draw(){
   if(S.mode==='title'){
     drawMonster();drawBed();drawKid();
     txt('NO PEEKING!',360,118,86,C.kid,C.ink,24);txt('He counts to ten. He cheats.',360,204,34,C.cream);
-txt('HOLD HERE TO SNEAK',400,1085+Math.sin(S.time*5)*6,42,C.kid,C.ink,14,400);
+    if(!S.asking)txt('TAP TO START',400,1085+Math.sin(S.time*5)*6,48,C.kid,C.ink,16,400);
     if(best)txt('Best: night '+best,360,1246,28);
     rr(18,12,270,46,16,C.ink);txt('SKIP TO FINALE >',153,37,25,C.warm,null,0,240);
-  }else if(S.mode==='end'||S.mode.startsWith('swap'))drawSwap();
+  }else if(S.mode==='cert')drawCertScreen();
+  else if(S.mode==='end'||S.mode.startsWith('swap'))drawSwap();
   else{
     const late=S.mode==='play'&&!S.hidden?Math.max(0,Math.min(1,(S.c-7.6)/1.6)):0;
     if(late){x.fillStyle='rgba(120,8,30,'+(late*(.42+.14*Math.sin(S.time*(S.c>=9?17:11))))+')';x.fillRect(-20,-20,W+40,H+40);x.translate(rnd(-4,4)*late,rnd(-4,4)*late)}
@@ -578,33 +596,120 @@ function drawSwap(){
   }
   txt('FINAL NIGHT',122,48,30,C.warm,C.ink,8,210);
   if(m==='end'){panel(60,830,600,350);txt('YOU WIN!',360,896,84,C.green,null);
-    txt('You cheated '+S.cheats+(S.cheats===1?' time.':' times.'),360,974,38,C.cream,null);txt('He is so proud of you.',360,1024,34,C.warm,null);button(S.skipped?'PLAY FROM NIGHT 1':'ENDLESS MODE',1112,C.green)}
+    txt('You cheated '+S.cheats+(S.cheats===1?' time.':' times.'),360,974,38,C.cream,null);txt('He is so proud of you.',360,1024,34,C.warm,null);button('GET MY CERTIFICATE',1112,C.green)}
   if(m==='swaplost'){panel(312,830,392,350);txt('HE GOT IN!',508,886,54,C.fur,null,0,350);txt('Peek while he tiptoes.',508,956,27,C.cream,null,0,350);txt('Let go when he turns.',508,998,27,C.warm,null,0,350);
     const b=Math.sin(S.time*5)*1.6;rr(338,1064+b,340,86,28,C.kid);txt('TRY AGAIN',508,1110+b,38,C.ink,null,0,310)}
 }
 
+/* ---------- the certificate: the reward for winning the final night ---------- */
+function certRank(){return S.cheats<4?'SNEAKY BEGINNER':S.cheats<6?'CERTIFIED CHEATER':'GRAND MASTER CHEATER'}
+function certPaw(a,b,s){x.save();x.translate(a,b);x.rotate(s*.12);el(0,0,56,50,C.ink);el(0,0,49,43,C.fur);for(let i=-1;i<2;i++)line([[i*20,8],[i*22,36]],C.fur2,6);x.restore()}
+function fitTxt(s,a,b,size,f,max){x.font='900 '+size+'px '+FONT;const w=x.measureText(s).width;txt(s,a,b,w>max?Math.floor(size*max/w):size,f,null)} // long names get smaller, not squashed
+function drawCert(){ // he holds it up himself
+  const times=n=>n+(n===1?' time':' times');
+  x.save();x.translate(0,-222);drawMonster();x.restore();
+  x.save();x.translate(360,650);x.rotate(-.012);
+  rr(-303,-341,620,690,18,'rgba(6,9,30,.55)');rr(-314,-354,628,698,20,C.ink);rr(-305,-345,610,680,14,C.cream);
+  x.lineWidth=7;x.strokeStyle=C.fur;x.strokeRect(-283,-323,566,636);x.lineWidth=3;x.strokeStyle=C.warm;x.strokeRect(-270,-310,540,610);
+  txt('CERTIFICATE',0,-248,66,C.ink,null,0,500);txt('OF CHEATING',0,-190,42,C.fur2,null,0,500);
+  txt('This proves that',0,-134,25,C.wall,null);fitTxt(player.toLocaleUpperCase()||'YOU',0,-74,84,C.ink,490);line([[-130,-26],[130,-26]],C.ink,5);
+  txt('counted to ten and cheated '+times(S.cheats)+'.',0,8,28,C.wall,null,0,500);
+  x.beginPath();x.moveTo(-292,44);x.lineTo(292,44);x.lineTo(268,80);x.lineTo(292,116);x.lineTo(-292,116);x.lineTo(-268,80);x.closePath();x.fillStyle=C.fur;x.fill();
+  txt(certRank(),0,82,38,C.cream,null,0,490);
+  txt(S.skipped?'Skipped nights 1 to 5. That counts too.':'Survived 5 nights. Caught him '+times(S.total)+'.',0,152,25,C.wall,null,0,500);
+  // seal
+  x.save();x.translate(0,245);
+  x.beginPath();for(let i=0;i<=32;i++){const a=i/32*TAU,q=i%2?52:61;x.lineTo(Math.cos(a)*q,Math.sin(a)*q)}x.fillStyle=C.warm;x.fill();
+  for(const s of[-1,1]){x.beginPath();x.moveTo(s*16,-34);x.quadraticCurveTo(s*38,-38,s*36,-58);x.quadraticCurveTo(s*50,-34,s*32,-18);x.closePath();x.fillStyle=C.ink;x.fill()}
+  el(0,2,42,41,C.fur);for(const s of[-1,1]){el(s*15,-7,12,13,'#fff');el(s*15+2,-5,5,6,C.ink)}line([[-16,14],[0,23],[18,12]],C.mouth,5);
+  x.restore();
+  // date and signature
+  const d=new Date();txt(d.getDate()+' '+['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'][d.getMonth()]+' '+d.getFullYear(),-172,228,25,C.ink,null,0,170);
+  line([[-254,250],[-90,250]],C.ink,4);txt('DATE',-172,274,20,C.wall,null);
+  x.beginPath();x.moveTo(96,232);x.bezierCurveTo(108,180,126,190,118,234);x.bezierCurveTo(130,196,150,206,144,232);x.bezierCurveTo(160,200,172,216,168,232);x.bezierCurveTo(190,196,214,240,250,206);x.strokeStyle=C.fur2;x.lineWidth=6;x.stroke();
+  line([[90,250],[254,250]],C.ink,4);txt('THE MONSTER',172,274,20,C.wall,null,0,170);
+  x.restore();
+  certPaw(92,316,-1);certPaw(628,312,1);
+}
+function drawCertScreen(){
+  const k=Math.min(1,S.t/.45),up=1-Math.pow(1-k,3);
+  x.save();x.translate(0,(1-up)*1100);drawCert();x.restore();
+  if(S.t>.5){button(S.saved?'SAVE IT AGAIN':'SAVE CERTIFICATE',1078,C.kid);button(S.skipped?'PLAY FROM NIGHT 1':'ENDLESS MODE',1198,C.green)}
+}
+function certPicture(){
+  const q=document.createElement('canvas'),screen=x;q.width=1080;q.height=1575;x=q.getContext('2d');
+  try{x.scale(1.5,1.5);x.drawImage(rooms[4],0,0,W,H);drawCert();txt('NO PEEKING!',360,1024,34,C.kid,C.ink,10)}finally{x=screen}
+  return q;
+}
+function saveCert(){
+  certPicture().toBlob(b=>{
+    if(!b)return;
+    const name='no-peeking-certificate.png',down=()=>{const a=document.createElement('a'),u=URL.createObjectURL(b);a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000)};
+    S.saved=true;
+    // phones: the share sheet can save it to the photos; anywhere else, or if that is not allowed, download it
+    try{const f=new File([b],name,{type:'image/png'});
+      if(matchMedia('(pointer:coarse)').matches&&navigator.canShare&&navigator.canShare({files:[f]})){navigator.share({files:[f],title:'No Peeking!'}).catch(e=>{if(e.name!=='AbortError')down()});return}
+    }catch(e){}
+    down();
+  },'image/png');
+}
+
+/* ---------- the player's name, asked once before the first night, printed on the certificate ----------
+   A real text box, so phones open their own keyboard. It stays on this device. */
+const who=document.getElementById('who'),nameBox=document.getElementById('name');
+let player='',askedAt=0,afterName=null;
+try{player=localStorage.getItem('nopeeking-name')||''}catch(e){}
+function askName(then){
+  if(S.asking)return;
+  S.asking=true;afterName=then;askedAt=performance.now();nameBox.value=player;who.hidden=false;
+  who.classList.add('new');setTimeout(()=>who.classList.remove('new'),300); // the tap that opened it must not press its button
+  if(!matchMedia('(pointer:coarse)').matches){nameBox.focus();nameBox.select()} // on phones the keyboard waits for a tap
+}
+who.addEventListener('submit',e=>{
+  e.preventDefault();if(!S.asking||performance.now()-askedAt<300)return;
+  player=[...nameBox.value.replace(/\s+/g,' ').trim()].slice(0,14).join('');
+  try{localStorage.setItem('nopeeking-name',player)}catch(e){}
+  nameBox.blur();who.hidden=true;S.asking=false;window.focus();scrollTo(0,0);audioOn();
+  afterName();
+});
+
 /* ---------- input ---------- */
 function advance(){
-  if(S.mode==='title'){startNight(1);return false}
+  if(S.mode==='title'){askName(()=>startNight(1));return true}
   if(S.mode==='win'&&S.t>.6){if(S.night===5){S.skipped=false;startSwap()}else startNight(S.night+1);return true}
   if(S.mode==='swaplost'&&S.t>.9){startSwap();return true}
-  if(S.mode==='end'&&S.t>.9){startNight(S.skipped?1:6);return true}
+  if(S.mode==='end'&&S.t>.9){S.mode='cert';S.t=0;S.saved=false;sfx('win');burst(360,420,C.warm,30);return true}
+  if(S.mode==='cert'&&S.t>.9){startNight(S.skipped?1:6);return true}
   if(S.mode==='caught'&&S.t>.9){startNight(S.night);return true}
   return S.mode!=='play'&&S.mode!=='swap';
 }
+let titleTap='';
 window.addEventListener('pointerdown',e=>{
-  e.preventDefault();audioOn();
+  if(S.asking)return;
+  e.preventDefault();window.focus();audioOn(); // focus: inside a frame the keyboard needs it
   const r=cv.getBoundingClientRect(),px=(e.clientX-r.left)/r.width*W,py=(e.clientY-r.top)/r.height*H;
   if(px>620&&px<720&&py>0&&py<100){S.muted=!S.muted;if(S.muted)shutUp();return}
-  if(S.mode==='title'&&px>0&&px<300&&py>0&&py<92){S.skipped=true;startSwap();return}
+  if(S.mode==='title'){titleTap=px>0&&px<300&&py>0&&py<92?'finale':'play';return} // opens when the finger lifts
+  if(S.mode==='cert')return; // its buttons work on click, so the browser allows the save
   if(advance())return;
   if(py>=826)holds.add(e.pointerId);else if(S.mode==='swap')skipNumber();else if(py>210)accuse();
+});
+window.addEventListener('click',e=>{
+  if(S.mode!=='cert'||S.t<.9)return;
+  const r=cv.getBoundingClientRect(),px=(e.clientX-r.left)/r.width*W,py=(e.clientY-r.top)/r.height*H;
+  if(px<100||px>620)return;
+  if(py>1024&&py<1132)saveCert();else if(py>1144&&py<1252)advance();
+});
+window.addEventListener('pointerup',()=>{
+  const go=titleTap;titleTap='';if(!go||S.mode!=='title')return;
+  if(go==='finale')askName(()=>{S.skipped=true;startSwap()});else advance();
 });
 const up=e=>{holds.delete(e.pointerId);audioOn()};
 for(const n of['pointerup','pointercancel','lostpointercapture'])window.addEventListener(n,up);
 window.addEventListener('blur',()=>{holds.clear();keyHold=false});
 window.addEventListener('contextmenu',e=>e.preventDefault());
 window.addEventListener('keydown',e=>{
+  if(S.asking){if(e.repeat&&e.code==='Enter')e.preventDefault();return} // typing a name
   if(e.code==='Space'||e.code==='Enter'){e.preventDefault();if(e.repeat)return;audioOn();if(advance())return;if(e.code==='Space')keyHold=true;else if(S.mode==='swap')skipNumber();else accuse()}
 });
 window.addEventListener('keyup',e=>{if(e.code==='Space')keyHold=false});
@@ -613,6 +718,7 @@ window.addEventListener('keyup',e=>{if(e.code==='Space')keyHold=false});
 function resize(){
   const k=Math.min(innerWidth/W,innerHeight/H),d=Math.min(2,devicePixelRatio||1);
   cv.style.width=W*k+'px';cv.style.height=H*k+'px';
+  who.style.transform='translate('+((innerWidth-W*k)/2+80*k)+'px,'+((innerHeight-H*k)/2+530*k)+'px) scale('+k+')';
   const q=Math.min(1.5,Math.max(.6,k*d));cv.width=Math.round(W*q);cv.height=Math.round(H*q);
 }
 addEventListener('resize',resize);resize();
