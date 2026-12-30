@@ -9,7 +9,7 @@
 /* Titan One by Rodrigo Fuenzalida, SIL Open Font License 1.1 */
 @font-face{font-family:"Titan One";font-weight:900;src:url(titan-one.woff2) format("woff2")}
 html,body{margin:0;height:100%;background:#0b1230;overflow:hidden;touch-action:none;overscroll-behavior:none}
-canvas{position:fixed;inset:0;margin:auto;display:block;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+canvas{cursor:pointer;position:fixed;inset:0;margin:auto;display:block;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 #who{position:fixed;left:0;top:0;width:560px;height:330px;box-sizing:border-box;padding:26px 30px;margin:0;border-radius:28px;background:#0b1230;box-shadow:7px 9px 0 rgba(6,9,30,.6);
   transform-origin:0 0;text-align:center;color:#fff1cf;font:900 38px "Titan One","Arial Black","Arial Rounded MT Bold",Impact,system-ui,sans-serif;touch-action:manipulation}
 #who[hidden]{display:none}
@@ -58,6 +58,8 @@ function nightCfg(n){
   const k=Math.min(1,(n-5)/15);
   return {ev:['peek','rush','stalk','skip'],gap:[.9-.2*k,1.4-.35*k],tell:.52-.07*k,win:1-.15*k,rush:2.1+.5*k,title:'He never learns.'};
 }
+/* his look takes a moment to reach you: slow at first, quicker every night, and kinder after each loss */
+const BEAM=[.6,.42,.34,.28,.23],beam=()=>Math.min(.62,(BEAM[S.night-1]||.19)+.1*Math.min(4,S.fails));
 const LEN=PATH.slice(1).reduce((s,p,i)=>s+Math.hypot(p[0]-PATH[i][0],p[1]-PATH[i][1]),0);
 function posAt(d){
   for(let i=1;i<PATH.length;i++){
@@ -150,9 +152,9 @@ function play(dt){
     const e=S.ev;S.evT+=dt;
     if(e.phase==='tell'){if(S.evT>=e.tell){e.phase='on';S.evT=0;sfx('peek')}}
     else{
-      if((e.k==='peek'||e.k==='stalk')&&!e.phew&&S.evT>.2&&!moving){e.phew=true;if(S.learned&&S.t-S.movedAt<.42){S.phew=.9;sfx('phew')}}
+      if((e.k==='peek'||e.k==='stalk')&&!e.phew&&S.evT>.08&&!moving){e.phew=true;if(S.learned&&S.t-S.movedAt<.3){S.phew=.9;sfx('phew')}}
       const win=cfg.win,teach=!S.learned;if(teach)rate=0; // the first peek waits for the player
-      if((e.k==='peek'||e.k==='stalk')&&moving&&S.evT>.17&&!teach) return lose('He saw you move!');
+      if((e.k==='peek'||e.k==='stalk')&&moving&&S.evT>beam()&&!teach) return lose('He saw you move!');
       if(e.k==='rush') rate=RATE*cfg.rush;
       if(S.evT>=win&&!teach){
         if(e.k==='skip'){S.c+=2;S.pop=1;setMsg('…OOPS, SKIPPED!');sfx('wrong')}
@@ -329,8 +331,8 @@ function felt(w,h,ox,oy,fn,d=1,shadow=10,k=1){
 }
 /* the same for things that move: grain and light only, redone every frame */
 const moving={};
-function live(key,w,h,ox,oy,fn,k=1,rough=1,q=Q){
-  const[c,g]=moving[key]||(moving[key]=sheet(w,h,q));g.clearRect(0,0,w,h);g.save();g.translate(ox,oy);onto(g,fn);g.restore();clothe(c,g,w,h,k,rough);x.drawImage(c,-ox,-oy,w,h);
+function live(key,w,h,ox,oy,fn,k=1,rough=1,q=Q,look=null){ // look: while it stays the same, so does the picture
+  const m=moving[key]||(moving[key]=sheet(w,h,q)),[c,g]=m;if(look!==null&&m.look===look){x.drawImage(c,-ox,-oy,w,h);return}m.look=look;g.clearRect(0,0,w,h);g.save();g.translate(ox,oy);onto(g,fn);g.restore();clothe(c,g,w,h,k,rough);x.drawImage(c,-ox,-oy,w,h);
 }
 /* hair by hair */
 function tuft(g,a,b,z,l,w,f){const c=Math.cos(z),s=Math.sin(z),bend=(a*7.3+b*3.1)%1*.5-.25,tx=a+Math.cos(z+bend)*l,ty=b+Math.sin(z+bend)*l;g.fillStyle=f;g.beginPath();g.moveTo(a-s*w,b+c*w);g.quadraticCurveTo(a+c*l*.55-s*w*.8,b+s*l*.55+c*w*.8,tx,ty);g.quadraticCurveTo(a+c*l*.55+s*w*.8,b+s*l*.55-c*w*.8,a+s*w,b-c*w);g.fill()}
@@ -351,9 +353,10 @@ const pawFur=[FUR,FUR_RED].map((P,i)=>{const c=pelt(190,180,66,57,0,.04,P,620,19
   for(const s of[-1,0,1]){const a=s*30,b=-46+Math.abs(s)*7;x.beginPath();x.moveTo(a-10,b+6);x.quadraticCurveTo(a-8+s*3,b-20,a+s*6,b-25);x.quadraticCurveTo(a+10+s*3,b-16,a+10,b+6);x.closePath();const l=x.createLinearGradient(a-8,b,a+10,b);l.addColorStop(0,'#fffaf0');l.addColorStop(1,'#d9b98f');x.fillStyle=l;x.fill()}
   for(const s of[-.5,.5])line([[s*32,-40],[s*28,-12]],i?'rgba(130,6,40,.6)':'rgba(120,20,44,.6)',5)});return c});
 const armFur=[FUR_ARM,ARM_RED].map((P,i)=>pelt(110,110,29,29,0,0,P,170,15,51+i));
-function arm(pts,red){ // tufts laid along the arm, so it bends without a seam
-  const c=armFur[red?1:0];
-  for(let i=1;i<pts.length;i++){const[a,b]=pts[i-1],[p,q]=pts[i],n=Math.ceil(Math.hypot(p-a,q-b)/13);for(let j=0;j<n;j++){x.save();x.translate(mix(a,p,j/n),mix(b,q,j/n));x.rotate(Math.sin((i*9+j)*2.3)*.75);put(c,0,0,110,110);x.restore()}}
+const armBit=lazy(2,i=>{const[c,g]=sheet(240,110);onto(g,()=>{for(let j=0;j<=10;j++){x.save();x.translate(55+j*13,55);x.rotate(Math.sin(j*2.3)*.75);put(armFur[i],0,0,110,110);x.restore()}});return c}); // a length of arm, combed once
+function arm(pts,red){
+  for(let i=1;i<pts.length;i++){const[a,b]=pts[i-1],[p,q]=pts[i],l=Math.hypot(p-a,q-b),n=Math.max(1,Math.round(l/130)),d=l/n;
+    x.save();x.translate(a,b);x.rotate(Math.atan2(q-b,p-a));for(let j=0;j<n;j++)x.drawImage(armBit(red?1:0),j*d-55,-55,d+110,110);x.restore()}
 }
 const eyeball=(()=>{const[c,g]=sheet(150,150);g.translate(75,75);let l=g.createRadialGradient(0,0,46,0,0,70);l.addColorStop(0,'rgba(70,6,32,.85)');l.addColorStop(1,'rgba(70,6,32,0)');g.fillStyle=l;g.fillRect(-75,-75,150,150);
   g.beginPath();g.ellipse(0,0,53,51,0,0,TAU);l=g.createRadialGradient(-12,10,8,0,0,58);l.addColorStop(0,'#fff');l.addColorStop(.62,'#fff7ee');l.addColorStop(1,'#d8bfc4');g.fillStyle=l;g.fill();g.clip();
@@ -502,8 +505,8 @@ const biscuit=felt(76,76,38,38,()=>{const n=16;x.beginPath();for(let i=0;i<=n;i+
 function cookie(a,b,s=1){x.save();x.translate(a,b);x.scale(s,s);biscuit();x.restore()}
 function eyebeam(){ // when he looks, you can see where
   const e=S.ev;if(S.mode!=='play'||S.hidden||!e||e.phase!=='on'||e.k!=='peek'&&e.k!=='stalk')return;
-  const p=posAt(S.d),k=Math.min(1,S.evT/.12),a=e.k==='peek'?442:222,b=e.k==='peek'?492:312,tx=p.x,ty=p.y-36,n=Math.hypot(tx-a,ty-b),ux=-(ty-b)/n,uy=(tx-a)/n;
-  x.save();x.fillStyle='rgba(6,6,30,'+.42*k+')';x.beginPath();x.rect(-20,836,W+40,H-800);x.ellipse(tx,ty,92,84,0,0,TAU,true);x.fill();
+  const p=posAt(S.d),k=Math.min(1,S.evT/.07),a=e.k==='peek'?442:222,b=e.k==='peek'?492:312,q=S.learned?Math.min(1,S.evT/beam()):1,go=q*q*(3-2*q),tx=mix(mix(a,p.x,.25),p.x,go),ty=mix(700,p.y-36,go),n=Math.hypot(tx-a,ty-b),ux=-(ty-b)/n,uy=(tx-a)/n;
+  x.save();x.save();x.beginPath();x.rect(-20,836,W+40,H-800);x.clip();x.fillStyle='rgba(6,6,30,'+.42*k+')';x.beginPath();x.rect(-20,600,W+40,H-560);x.ellipse(tx,ty,92,84,0,0,TAU,true);x.fill();x.restore();
   const l=x.createLinearGradient(a,b,tx,ty);l.addColorStop(0,'rgba(216,255,154,'+.5*k+')');l.addColorStop(1,'rgba(216,255,154,'+.12*k+')');x.fillStyle=l;
   x.beginPath();x.moveTo(a+ux*14,b+uy*14);x.lineTo(tx+ux*86,ty+uy*86);x.lineTo(tx-ux*86,ty-uy*86);x.lineTo(a-ux*14,b-uy*14);x.closePath();x.fill();el(tx,ty,92,84,'rgba(216,255,154,'+.16*k+')');x.restore();
 }
@@ -680,13 +683,14 @@ function draw(){
       if(on&&!S.learned){const h=holds.size>0||keyHold;
         if(h)txt('LET GO!',400,1090+Math.sin(S.time*14)*6,76,C.fur,C.ink,20,420);
         else txt('NOW TAP HIM!',360,785+Math.sin(S.time*14)*8,74,C.kid,C.ink,18)}
+      if(S.learned&&S.ev&&S.ev.phase==='tell'&&(S.ev.k==='peek'||S.ev.k==='stalk')&&(S.night===1||S.fails>0)&&(holds.size>0||keyHold)&&!S.hidden)txt(S.night===1&&S.caughtN<2?'HE GRINS... LET GO!':'LET GO!',400,1090+Math.sin(S.time*14)*6,S.night===1&&S.caughtN<2?50:72,C.fur,C.ink,18,460);
       if(S.msgT>0)txt(S.msg,360,300,58,S.msg.includes('+')||S.msg.includes('OOPS')?C.fur:C.kid,C.ink,16);
     }
     if(S.mode==='sweep')txt('READY OR NOT!',360,292,60,C.warm,C.ink,16);
     if(S.mode==='win'){bubble(['Hmm. Nobody here.','Must be the wind.','That blanket has EYES.','I give up!','Fine. YOU count!'][S.night>5?S.night%4:S.night-1],Math.min(1,S.t*7),764);x.save();rise(0);panel(60,830,600,350);txt('SAFE!',360,900,92,C.green,null);
       txt('Cheats caught: '+S.caughtN+(S.night<6?'   Cookies: '+S.got.filter(Boolean).length+'/2':''),360,982,34,C.cream,null);txt((S.real>10.3?'You made his ten last ':'His "ten seconds" took ')+S.real.toFixed(1)+'s',360,1032,32,C.warm,null,0,540);button(S.night===5?'FINAL NIGHT':'NEXT NIGHT',1112,C.green);x.restore()}
     if(S.mode==='caught'){x.save();rise(.5);panel(60,830,600,350);txt('GOTCHA!',360,900,88,C.fur,null);
-      txt(!S.why.includes('move')&&S.real<9.6?'His "ten seconds" took '+S.real.toFixed(1)+'s!':S.why,360,972,36,C.cream,null,0,540);txt(S.why.includes('move')?'Let go BEFORE his eye opens.':'TAP him mid-cheat to turn back the count.',360,1026,29,C.warm,null,0,550);button('TRY AGAIN',1112);x.restore()}
+      txt(!S.why.includes('move')&&S.real<9.6?'His "ten seconds" took '+S.real.toFixed(1)+'s!':S.why,360,972,36,C.cream,null,0,540);txt(S.why.includes('move')?S.fails%2?'He GRINS just before he peeks. Let go!':'Let go before his light reaches you.':'TAP him mid-cheat to turn back the count.',360,1026,29,C.warm,null,0,550);button('TRY AGAIN',1112);x.restore()}
   }
   for(const p of S.parts){x.globalAlpha=Math.min(1,p.t*2);x.fillStyle=p.col;x.fillRect(p.x-p.r/2,p.y-p.r/2,p.r,p.r)}x.globalAlpha=1;
   wipe();
@@ -741,7 +745,7 @@ function swapPlay(dt){
   }else{
     if(S.teach===1){rate=0;if(!hold&&S.stT>.6){S.teach=2;turn('walk',SW.walk)}}
     else{
-      if(S.peekT>.17&&S.stT>.17)bust('YOU PEEKED! -2');
+      if(S.peekT>.17&&S.stT>.34+.05*Math.min(4,S.fails))bust('YOU PEEKED! -2');
       if(S.stT>=S.stL)turn('walk',SW.walk);
     }
   }
@@ -779,7 +783,7 @@ function drawGiantKid(){
   if(open){x.beginPath();x.moveTo(-80,14);x.quadraticCurveTo(0,120,80,14);x.closePath();x.fillStyle=C.mouth;x.fill();rr(-34,14,68,18,6,C.cream)}
   else if(oops||sad){x.beginPath();for(let i=0;i<=8;i++){const px=-52+i*13,py=36+(i%2?8:-8);i?x.lineTo(px,py):x.moveTo(px,py)}x.strokeStyle=C.mouth;x.lineWidth=10;x.stroke()}
   else if(pk){x.beginPath();x.moveTo(-64,20);x.quadraticCurveTo(20,78,78,2);x.strokeStyle=C.mouth;x.lineWidth=12;x.stroke()}
-  else{const k=6+S.pop*24;el(0,34,30,k+4,C.mouth)}
+  else{const k=6+Math.round(S.pop*8)*3;el(0,34,30,k+4,C.mouth)}
   if(oops)for(const s of[-1,1])el(s*126,-6,32,18,'rgba(255,79,98,.55)');
   // arms and hands
   for(const s of[-1,1]){
@@ -789,7 +793,7 @@ function drawGiantKid(){
     line([[s*140,120],elb,[hx,hy]],'#c9971c',56);line([[s*140,120],elb,[hx,hy]],C.kid,46);
     x.save();x.translate(hx,hy);x.rotate(rot);el(0,3,60,56,'#d49a66');el(0,0,56,52,C.skin);for(let i=-1;i<2;i++)line([[i*24,-46],[i*21,-12]],'#e8b27f',5);x.restore();
   }
-  },.75,.4,1.15);
+  },.75,.4,1.15,[open?t*20|0:0,sad,oops,pk,Math.round(S.pop*8),(posAt(S.d).x-360)/18|0].join());
   x.restore();
 }
 function drawMini(){
@@ -950,12 +954,16 @@ window.addEventListener('pointerdown',e=>{
   if(advance())return;
   if(py>=826)holds.add(e.pointerId);else if(S.mode==='swap')skipNumber();else if(py>210)accuse();
 });
-window.addEventListener('click',e=>{
-  if(S.mode!=='cert'||S.t<.9)return;
+let certAt=0; // iPhones send no click to a bare canvas: it needs a pointer cursor and its own listener, and a lifted finger is the backup
+cv.addEventListener('click',e=>certTap(e));
+window.addEventListener('touchend',e=>{const q=e.changedTouches[0],n=certAt;if(S.mode==='cert'&&q)setTimeout(()=>{if(certAt===n)certTap(q)},400)});
+function certTap(e){
+  if(S.mode!=='cert'||S.t<.9||S.asking)return;
+  certAt++;
   const r=cv.getBoundingClientRect(),px=(e.clientX-r.left)/r.width*W,py=(e.clientY-r.top)/r.height*H;
   if(px<100||px>620)return;
   if(py>1024&&py<1132)saveCert();else if(py>1144&&py<1252)advance();
-});
+}
 window.addEventListener('pointerup',()=>{
   const go=titleTap;titleTap='';if(!go||S.mode!=='title')return;
   if(go==='finale')askName(()=>{S.skipped=true;startSwap()});else advance();
