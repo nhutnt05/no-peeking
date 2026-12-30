@@ -21,7 +21,7 @@ canvas{position:fixed;inset:0;margin:auto;display:block;touch-action:none;-webki
 </head>
 <body>
 <canvas id="c" width="720" height="1280" aria-label="No Peeking! Hold to sneak, tap the monster when he peeks."></canvas>
-<form id="who" autocomplete="off" hidden>
+<form id="who" method="dialog" onsubmit="return false" autocomplete="off" hidden>
 <label for="name">WHO GOES THERE?</label>
 <input id="name" type="text" maxlength="14" placeholder="Your name" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="go">
 <button type="submit">PLAY</button>
@@ -64,6 +64,17 @@ function posAt(d){
   }
 }
 
+/* ---------- ten cookies ----------
+   Two on the path each night, ten in all. Let go right on one to grab it: a freeze that pays, but costs time. */
+const COOKIES=[[400,980],[300,1000],[160,1000],[240,1080],[350,1110]],REACH=36,GRAB=.22;
+const cookiesOf=n=>COOKIES[n-1]||[];
+const jar=[0,0,0,0,0]; // best haul of each night, kept only by surviving it
+const haul=()=>jar.reduce((a,b)=>a+b,0);
+/* what he says when he is caught, by the way he cheated */
+const EXCUSES={peek:[['blink','I was BLINKING!'],['paw','My paw SLIPPED!'],['dust','Dust in my eye!']],stalk:[['hat',"That's just my HAT!"]],
+  skip:[['ate','Seven ATE nine!'],['math','I skipped MATH class!']],rush:[['fast','I count FAST!'],['late',"I'm late for BED!"]]};
+const told={peek:0,stalk:0,skip:0,rush:0};
+
 /* ---------- state ---------- */
 let best=0; try{best=+localStorage.getItem('nopeeking-best')||0}catch(e){}
 const S={mode:'title',t:0,time:0,night:1,c:1,d:0,ev:null,evT:0,next:2,idx:0,blush:0,cool:0,caughtN:0,fails:0,hidden:false,
@@ -73,7 +84,8 @@ const rnd=(a,b)=>a+Math.random()*(b-a);
 
 function startNight(n){
   Object.assign(S,{mode:'play',t:0,night:n,c:1,d:0,ev:null,evT:0,wrong:0,fails:S.mode==='caught'?S.fails+1:0,maxC:1,lateT:0,next:n===1?1.9:rnd(1.3,1.9),idx:0,blush:0,cool:0,
-    caughtN:0,hidden:false,why:'',parts:[],msg:'',msgT:0,pop:1,back:0});
+    caughtN:0,hidden:false,why:'',parts:[],msg:'',msgT:0,pop:1,back:0,got:[],grabT:0,excT:0,exc:''});
+  if(n===1)jar.fill(0);
   say('1');
 }
 function setMsg(m,t=1.1){S.msg=m;S.msgT=t}
@@ -86,6 +98,7 @@ function accuse(){
     S.c=Math.max(1,S.c-1); S.back=1; S.blush=.45; S.wrong=0; S.ev=null; S.caughtN++; S.total++; S.learned=true;
     S.next=gap(); S.pop=1; S.shake=.25; burst(360,470,C.warm,18);
     setMsg(['CHEATER!','CAUGHT YOU!','NO PEEKING!','BUSTED!'][S.caughtN%4]); sfx('catch');
+    const x3=EXCUSES[e.k],ex=x3[told[e.k]++%x3.length];S.exc=ex[1];S.excL=S.excT=Math.max(1.2,clips['m'+ex[0]]?clips['m'+ex[0]].duration+.05:1.35);say(ex[0]);
   }else{
     // wrong or early: each mistake in a row costs more, so mashing never pays
     const pen=Math.min(3,++S.wrong);
@@ -99,7 +112,7 @@ function lose(why){S.mode='caught';S.t=0;S.why=why;S.shake=.5;S.ev=null;sfx('los
 /* ---------- simulation ---------- */
 function update(dt){
   S.time+=dt;S.t+=dt;
-  for(const k of ['shake','flash','cool','msgT'])S[k]=Math.max(0,S[k]-dt);
+  for(const k of ['shake','flash','cool','msgT','excT'])S[k]=Math.max(0,S[k]-dt);
   S.pop=Math.max(0,S.pop-dt*4);S.back=Math.max(0,S.back-dt*1.4);
   for(const p of S.parts){p.t-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=1300*dt}
   S.parts=S.parts.filter(p=>p.t>0);
@@ -108,6 +121,7 @@ function update(dt){
   else if(S.mode==='sweep'){
     if(S.hidden&&S.t>2.3){
       S.mode='win';S.t=0;sfx('win');burst(132,1100,C.green,24);
+      const g=S.got.filter(Boolean).length;if(g){jar[S.night-1]=Math.max(jar[S.night-1],g);say('cookies')}
       if(S.night>best){best=S.night;try{localStorage.setItem('nopeeking-best',best)}catch(e){}}
     }else if(!S.hidden&&S.t>1.25) lose('Not in bed by ten!');
   }
@@ -119,6 +133,11 @@ function play(dt){
   if(moving){
     S.d+=speed(S.night)*(1+MERCY*Math.min(4,S.fails))*dt;S.moveT+=dt;S.sneaked=true;
     if(S.d>=LEN){S.d=LEN;S.hidden=true;S.ev=null;S.blush=0;setMsg('HIDDEN!',1);sfx('hide');burst(132,1130,C.kid,12)}
+  }
+  if(!S.hidden){ // standing still on a cookie grabs it
+    const at=moving?-1:cookiesOf(S.night).findIndex((d,i)=>!S.got[i]&&Math.abs(d-S.d)<=REACH);
+    S.grabT=at<0?0:S.grabT+dt;
+    if(S.grabT>=GRAB){S.got[at]=true;S.grabT=0;S.ate=true;const p=posAt(S.d);burst(p.x,p.y-70,'#c98a4b',14);sfx('cookie');if(!(S.excT>0))say('yum','k');if(!S.msgT)setMsg('COOKIE!',.8)}
   }
   let rate=RATE;
   if(S.hidden) rate=5;
@@ -143,7 +162,7 @@ function play(dt){
   if(!S.hidden){S.maxC=Math.max(S.maxC,S.c);if(S.c>=8){S.lateT-=dt;if(S.lateT<=0){sfx('heart');S.lateT=S.c>=9?.36:.55}}}
   const now=Math.floor(S.c);
   if(S.c>=10){S.c=10;S.pop=1;S.mode='sweep';S.t=0;S.ev=null;S.blush=0;say(S.hidden?'ready':'10');sfx('ten');return}
-  if(now>before){S.pop=1;sfx('tick');if(!S.hidden)say(String(now),'m',S.ev&&S.ev.k==='rush'&&S.ev.phase==='on'?1.25:1)}
+  if(now>before){S.pop=1;sfx('tick');if(!S.hidden&&!(S.excT>0))say(String(now),'m',S.ev&&S.ev.k==='rush'&&S.ev.phase==='on'?1.25:1)}
 }
 
 /* ---------- sound ---------- */
@@ -172,6 +191,7 @@ function sfx(n){
   if(n==='peek'){tone(500,1100,.16,'triangle',.3)}
   if(n==='catch'){[523,659,784,1046].forEach((f,i)=>tone(f,f,.14,'triangle',.3,i*.06));puff(900,.25,.3)}
   if(n==='wrong'){tone(220,120,.25,'triangle',.4)}
+  if(n==='cookie'){puff(2600,.07,.4);tone(660,990,.12,'triangle',.3,.03);tone(990,1320,.12,'triangle',.25,.11)}
   if(n==='hide'){puff(500,.3,.5);tone(400,800,.2)}
   if(n==='ten'){tone(90,50,.7,'sawtooth',.3);puff(200,.4,.5)}
   if(n==='lose'){[392,370,349,262].forEach((f,i)=>tone(f,f*.95,.24,'triangle',.35,i*.17))}
@@ -179,7 +199,7 @@ function sfx(n){
 }
 /* the counting voices: clips from voice.js, m = the monster, k = the child.
    A line without a clip falls back to the browser's own speech. */
-const LINES={ready:'Ten! Ready or not!',cheater:'Cheater!',gotcha:'Gotcha!',night:'Night night!'};
+const LINES={ready:'Ten! Ready or not!',cheater:'Cheater!',gotcha:'Gotcha!',night:'Night night!',blink:'I was blinking!',paw:'My paw slipped!',dust:'Dust in my eye!',hat:"That's just my hat!",ate:'Seven ate nine!',math:'I skipped math class!',fast:'I count fast!',late:"I'm late for bed!",cookies:'My cookies!',yum:'Yummy!'};
 const clips={};let talk=null,queued=null;
 { // decoded at load, before the first touch, so the very first "one" is ready in time
   const V=window.VOICE,A=window.OfflineAudioContext||window.webkitOfflineAudioContext;
@@ -261,6 +281,19 @@ function txt(s,a,b,size,f=C.cream,o=C.ink,lw=size*.2,max=660){
 }
 function line(pts,col,w){x.beginPath();pts.forEach((p,i)=>i?x.lineTo(p[0],p[1]):x.moveTo(p[0],p[1]));x.strokeStyle=col;x.lineWidth=w;x.lineCap='round';x.lineJoin='round';x.stroke()}
 
+/* New Year fireworks: small ones in the last night's window, big ones when the finale is won */
+function fireworks(X,Y,w,h,n,size){
+  x.save();x.beginPath();x.rect(X,Y,w,h);x.clip();
+  for(let i=0;i<n;i++){
+    const q=S.time*.75+i/n,c=Math.floor(q),k=q-c,s=Math.sin(c*12.9+i*78.2)*43758.5,u=s-Math.floor(s),v=(s*7.3)-Math.floor(s*7.3);
+    const cx=X+w*(i%2?.04+.24*u:.72+.24*u),cy=Y+h*(.15+.5*v),col=[C.kid,C.green,'#ff8fc7','#8fe3ff',C.warm][(c+i)%5];
+    if(k<.25){x.globalAlpha=.9;el(cx,Y+h-(Y+h-cy)*k*4,size*.05,size*.09,C.cream);continue}
+    const e=(k-.25)/.75,R=size*(1-Math.pow(1-e,3));x.globalAlpha=1-e*e;
+    for(let a=0;a<14;a++){const z=a/14*TAU+c;el(cx+Math.cos(z)*R,cy+Math.sin(z)*R+e*e*size*.35,size*.07*(1.3-e),size*.07*(1.3-e),col);if(a%2)el(cx+Math.cos(z)*R*.55,cy+Math.sin(z)*R*.55+e*e*size*.3,size*.045,size*.045,C.cream)}
+  }
+  x.restore();
+}
+
 /* background is drawn once */
 const ROOMS=[
  ['#1d2b66','#213071','#253679','#2c3f8a','#182558','#1d2c66','#101a44','#3a4f9e'],
@@ -268,6 +301,38 @@ const ROOMS=[
  ['#4a2466','#532a72','#5b2f7c','#69388d','#3a1b52','#43215d','#28113c','#8a56b0'],
  ['#23523f','#285d48','#2c674f','#34765b','#1b4132','#204b3a','#112d23','#58a27f'],
  ['#5e2340','#692948','#722d4f','#82365c','#4a1a32','#541f3a','#330f22','#b05a80']];
+function roomProps(g,ri,R){ // every night is a different room
+  const E=(a,b,p,q,f)=>{g.fillStyle=f;g.beginPath();g.ellipse(a,b,p,q,0,0,TAU);g.fill()};
+  const Q=(pts,f)=>{g.fillStyle=f;g.beginPath();pts.forEach((p,i)=>i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.closePath();g.fill()};
+  const Lw=(pts,f,w)=>{g.strokeStyle=f;g.lineWidth=w;g.lineCap='round';g.beginPath();pts.forEach((p,i)=>i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.stroke()};
+  if(ri===0){ // bedroom: glowing stars and a bookshelf
+    for(const s of[[60,250,13],[150,214,9],[640,262,14],[570,222,9],[690,214,8],[30,560,9],[690,590,10]]){g.fillStyle='rgba(255,241,207,.55)';g.beginPath();for(let i=0;i<10;i++){const a=-Math.PI/2+i*Math.PI/5,q=i%2?s[2]*.45:s[2];g.lineTo(s[0]+Math.cos(a)*q,s[1]+Math.sin(a)*q)}g.fill()}
+    R(588,700,132,12,C.warm);[[600,50,C.fur],[624,62,'#42c6c0'],[646,44,C.kid],[668,58,'#a57ae0'],[692,48,C.green]].forEach(b=>R(b[0],700-b[1],18,b[1],b[2]));
+  }
+  if(ri===1){ // bathroom: tiles, a mirror, a towel and ducks
+    g.strokeStyle='rgba(143,227,255,.2)';g.lineWidth=4;for(let i=0;i<=12;i++){g.beginPath();g.moveTo(i*60,560);g.lineTo(i*60,820);g.stroke()}for(let i=0;i<5;i++){g.beginPath();g.moveTo(0,560+i*60);g.lineTo(W,560+i*60);g.stroke()}
+    R(0,548,W,14,'#8fe3ff');E(624,415,70,86,C.ink);E(624,415,58,74,'#bff0ff');Lw([[596,440],[640,372]],'#fff',9);Lw([[622,452],[650,408]],'#fff',6);
+    R(8,610,120,10,C.warm);R(24,616,82,118,'#ff8fc7');R(24,700,82,12,'#fff');
+    for(const d of[[660,790,1],[606,800,.7]]){E(d[0],d[1],30*d[2],20*d[2],C.kid);E(d[0]-20*d[2],d[1]-24*d[2],16*d[2],15*d[2],C.kid);E(d[0]-37*d[2],d[1]-21*d[2],9*d[2],5*d[2],C.fur);E(d[0]-23*d[2],d[1]-28*d[2],3,3,C.ink)}
+    for(const b of[[40,250,22],[96,214,12],[668,246,18],[600,216,10],[700,520,14],[132,520,10]]){g.strokeStyle='rgba(197,241,255,.7)';g.lineWidth=4;g.beginPath();g.arc(b[0],b[1],b[2],0,TAU);g.stroke();E(b[0]-b[2]*.3,b[1]-b[2]*.3,b[2]*.2,b[2]*.2,'#fff')}
+  }
+  if(ri===2){ // party: balloons and presents
+    for(const b of[[42,600,C.kid],[104,560,C.green],[74,664,'#ff8fc7'],[676,580,'#8fe3ff'],[622,636,C.kid],[690,676,C.fur]]){Lw([[b[0],b[1]+40],[b[0]+6,b[1]+84],[b[0]-4,820]],'rgba(255,241,207,.5)',3);E(b[0],b[1],32,40,b[2]);E(b[0]-10,b[1]-14,8,12,'rgba(255,255,255,.6)');Q([[b[0]-8,b[1]+48],[b[0]+8,b[1]+48],[b[0],b[1]+36]],b[2])}
+    for(const p of[[8,764,60,56,'#42c6c0',C.kid],[640,770,72,50,C.fur,C.cream]]){R(p[0],p[1],p[2],p[3],p[4]);R(p[0]+p[2]/2-6,p[1],12,p[3],p[5]);R(p[0],p[1]+p[3]/2-5,p[2],10,p[5])}
+  }
+  if(ri===3){ // attic: cobwebs, a spider and candles
+    g.strokeStyle='rgba(255,241,207,.4)';g.lineWidth=3;
+    for(const s of[0,1]){const o=s?W:0,m=s?-1:1;for(let i=0;i<5;i++){const a=i/4*Math.PI/2;g.beginPath();g.moveTo(o,196);g.lineTo(o+m*Math.cos(a)*150,196+Math.sin(a)*150);g.stroke()}for(const q of[50,90,130]){g.beginPath();for(let i=0;i<5;i++){const a=i/4*Math.PI/2;g.lineTo(o+m*Math.cos(a)*q,196+Math.sin(a)*q)}g.stroke()}}
+    Lw([[610,196],[610,300]],'rgba(255,241,207,.6)',3);E(610,314,17,19,C.ink);for(const s of[-1,1])for(let i=0;i<3;i++)Lw([[610,312],[610+s*26,298+i*13],[610+s*32,312+i*13]],C.ink,4);E(604,310,4,4,C.fur);E(616,310,4,4,C.fur);
+    for(const c of[[40,820,86],[84,820,58],[668,820,96],[628,820,62]]){const gl=g.createRadialGradient(c[0],820-c[2]-14,4,c[0],820-c[2]-14,70);gl.addColorStop(0,'rgba(255,225,79,.5)');gl.addColorStop(1,'rgba(255,225,79,0)');g.fillStyle=gl;g.fillRect(c[0]-70,820-c[2]-84,140,140);R(c[0]-13,820-c[2],26,c[2],C.cream);E(c[0]-9,820-c[2]+10,5,14,'#fff');E(c[0],820-c[2]-14,8,15,C.warm);E(c[0],820-c[2]-10,4,8,C.kid)}
+  }
+  if(ri===4){ // throne room: curtains, trophies and a clock close to midnight
+    for(const s of[0,1]){g.save();if(s){g.translate(W,0);g.scale(-1,1)}for(let i=0;i<3;i++){g.fillStyle=i%2?'#a82f4c':'#8c2340';g.beginPath();g.moveTo(i*20-4,196);g.lineTo(i*20+24,196);g.quadraticCurveTo(i*12+20,560,i*7+12,820);g.lineTo(-10,820);g.lineTo(-10,196);g.fill()}R(0,640,40,13,C.warm);g.restore()}
+    R(0,196,W,26,'#a82f4c');for(let i=0;i<15;i++)E(i*52,222,27,17,i%2?'#a82f4c':'#8c2340');R(0,190,W,9,C.warm);
+    for(const q of[[88,820,1],[648,820,1.15]]){const k=q[2];R(q[0]-22*k,q[1]-14*k,44*k,14*k,C.ink);R(q[0]-5*k,q[1]-36*k,10*k,24*k,C.warm);E(q[0],q[1]-56*k,25*k,26*k,C.warm);R(q[0]-27*k,q[1]-84*k,54*k,22*k,C.warm);for(const s of[-1,1]){g.strokeStyle=C.warm;g.lineWidth=6*k;g.beginPath();g.arc(q[0]+s*28*k,q[1]-64*k,12*k,0,TAU);g.stroke()}E(q[0]-9*k,q[1]-64*k,5*k,12*k,'#fff1cf')}
+    E(624,415,66,66,C.ink);E(624,415,55,55,C.cream);for(let i=0;i<12;i++){const a=i*Math.PI/6;E(624+Math.cos(a)*44,415+Math.sin(a)*44,4,4,C.ink)}Lw([[624,415],[620,376]],C.ink,7);Lw([[624,415],[609,389]],C.ink,8);E(624,415,6,6,C.fur);
+  }
+}
 function makeRoom(P,ri){
   const bg=document.createElement('canvas');bg.width=W;bg.height=H;
   const g=bg.getContext('2d');const R=(a,b,w,h,f)=>{g.fillStyle=f;g.fillRect(a,b,w,h)};
@@ -294,8 +359,9 @@ function makeRoom(P,ri){
   const cols=[C.fur,C.warm,C.green,C.kid,'#8fe3ff'];
   for(let i=0;i<ri*3;i++){const px=300+(i*83)%250,h=26+(i*37)%34;R(px,1208-h,24,h,cols[i%5]);R(px+5,1208-h+7,14,5,C.cream)}
   for(let i=0;i<ri*2;i++){g.fillStyle=cols[(i+2)%5];g.beginPath();g.arc(30+((i*151)%520),956,12,0,TAU);g.fill()}
-  // party bunting on the later nights
-  if(ri>1)for(let i=0;i<10;i++){const px=i*76,py=300+Math.sin(i/9*Math.PI)*26;g.fillStyle=cols[i%5];g.beginPath();g.moveTo(px,py);g.lineTo(px+44,py);g.lineTo(px+22,py+42);g.fill()}
+  roomProps(g,ri,R);
+  // party bunting
+  if(ri===2)for(let i=0;i<10;i++){const px=i*76,py=300+Math.sin(i/9*Math.PI)*26;g.fillStyle=cols[i%5];g.beginPath();g.moveTo(px,py);g.lineTo(px+44,py);g.lineTo(px+22,py+42);g.fill()}
   return bg;
 }
 const rooms=ROOMS.map(makeRoom);
@@ -325,6 +391,51 @@ function drawKid(){
   if(scared){el(6,-84,3,3,C.ink);el(21,-84,3,3,C.ink);el(13,-68,5,6,C.mouth)}else line([[9,-70],[17,-70]],C.mouth,3);
   x.restore();
 }
+function cookie(a,b,s=1){x.save();x.translate(a,b);x.scale(s,s);el(0,0,23,23,C.ink);el(0,0,18,18,'#e0a45c');el(-3,-4,12,11,'#efbd7c');for(const q of[[-7,-6],[6,-8],[9,5],[-3,7],[-11,4]])el(q[0],q[1],3.4,3.4,'#6b3a2a');x.restore()}
+function drawCookies(){
+  if(S.mode!=='play'&&S.mode!=='caught'&&S.mode!=='sweep')return;
+  cookiesOf(S.night).forEach((d,i)=>{
+    if(S.got[i])return;
+    const p=posAt(d),near=Math.abs(d-S.d)<=REACH&&!S.hidden,gone=d<S.d-REACH;
+    x.globalAlpha=gone?.3:1;
+    if(near){x.beginPath();x.arc(p.x,p.y-34,34+Math.sin(S.time*14)*3,0,TAU);x.strokeStyle=C.kid;x.lineWidth=6;x.stroke()}
+    cookie(p.x,p.y-34+(gone?0:Math.sin(S.time*4+i)*5),near?1.25:1);x.globalAlpha=1;
+    if(!S.ate&&!gone&&S.learned&&S.mode==='play'&&!S.ev&&d-S.d<150)txt(near?'LET GO NOW!':'STOP ON THE COOKIE',Math.max(230,Math.min(490,p.x)),p.y-126,near?40:30,C.kid,C.ink,12,420);
+  });
+}
+function drawExcuse(){ // his excuse, in a speech bubble under his mouth
+  if(!(S.excT>0)||S.mode!=='play')return;
+  const k=Math.min(1,(S.excL-S.excT)*9+.1,S.excT*8),w=Math.min(600,150+S.exc.length*21);
+  x.save();x.translate(360,752);x.scale(k,k);x.rotate(-.02);
+  const tail=o=>{x.beginPath();x.moveTo(-26-o,-34);x.lineTo(6,-84-o*1.6);x.lineTo(30+o,-34);x.closePath()};
+  tail(8);x.fillStyle=C.ink;x.fill();rr(-w/2-8,-50,w+16,100,34,C.ink);rr(-w/2,-42,w,84,28,'#fff');tail(0);x.fillStyle='#fff';x.fill();
+  txt(S.exc,0,4,37,C.ink,null,0,w-36);x.restore();
+}
+/* a new hat every night; the eye on a stalk hides under all of them */
+function drawHat(n){
+  const brim=f=>rr(-120,-222,232,34,17,f);
+  if(n===1){ // shower cap
+    x.beginPath();x.moveTo(-124,-200);x.bezierCurveTo(-130,-330,130,-330,122,-200);x.closePath();x.fillStyle='#8fe3ff';x.fill();
+    for(const q of[[-70,-240],[-20,-270],[36,-262],[80,-232],[-34,-228],[24,-226]])el(q[0],q[1],10,10,'#fff');
+    for(let i=0;i<9;i++)el(-112+i*28,-202,18,15,i%2?'#5cc4ea':'#c5f1ff');
+  }else if(n===2){ // party hat
+    x.beginPath();x.moveTo(-84,-206);x.lineTo(6,-372);x.lineTo(92,-206);x.closePath();x.fillStyle=C.green;x.fill();
+    x.save();x.clip();for(let i=0;i<5;i++)line([[-110,-214-i*44],[110,-256-i*44]],i%2?C.kid:'#ff8fc7',16);x.restore();
+    for(let i=0;i<7;i++){const a=i/7*TAU;el(6+Math.cos(a)*15,-376+Math.sin(a)*15,12,12,i%2?C.kid:C.cream)}
+    for(let i=0;i<7;i++)el(-84+i*29,-203,17,13,i%2?C.kid:C.cream);
+  }else if(n===3){ // top hat
+    x.beginPath();x.moveTo(-88,-208);x.lineTo(-100,-352);x.quadraticCurveTo(0,-374,104,-352);x.lineTo(90,-208);x.closePath();x.fillStyle='#2a1c4a';x.fill();
+    x.beginPath();x.moveTo(-90,-246);x.quadraticCurveTo(0,-232,93,-246);x.lineTo(90,-212);x.lineTo(-88,-212);x.closePath();x.fillStyle=C.warm;x.fill();
+    el(0,-206,152,19,'#2a1c4a');el(0,-211,128,10,'#43306f');
+  }else if(n===4){ // crown
+    x.beginPath();x.moveTo(-108,-196);x.lineTo(-126,-318);x.lineTo(-66,-262);x.lineTo(-2,-342);x.lineTo(62,-262);x.lineTo(124,-318);x.lineTo(106,-196);x.closePath();x.fillStyle=C.warm;x.fill();x.strokeStyle=C.ink;x.lineWidth=7;x.lineJoin='round';x.stroke();
+    for(const q of[[-126,-322],[-2,-348],[124,-322]])el(q[0],q[1],14,14,C.kid);
+    for(const q of[[-60,-228,'#42c6c0'],[0,-232,C.fur2],[60,-228,'#7df0a8']])el(q[0],q[1],13,15,q[2]);
+  }else{ // nightcap
+    x.beginPath();x.moveTo(-112,-204);x.quadraticCurveTo(-20,-330,130,-262);x.quadraticCurveTo(176,-236,186,-168);x.quadraticCurveTo(140,-226,100,-206);x.closePath();x.fillStyle='#7c4fb0';x.fill();
+    brim(C.cream);el(188,-160,22,22,C.cream);
+  }
+}
 function drawMonster(){
   const e=S.ev,k=e&&e.k,tell=e&&e.phase==='tell',on=e&&e.phase==='on',t=S.time;
   const seek=S.mode==='sweep'||S.mode==='win',laugh=S.mode==='caught'||S.mode==='end'||S.mode==='cert',blush=S.blush>0,title=S.mode==='title';
@@ -346,8 +457,8 @@ function drawMonster(){
   const stalk=(tell&&k==='stalk')?.35+.1*Math.sin(t*30):(on&&k==='stalk')?1:0;
   if(stalk){const h=-215-stalk*50,q=-stalk*150;line([[-20,-200],[q*.6,h+6],[q,h]],C.ink,34);line([[-20,-200],[q*.6,h+6],[q,h]],C.fur2,22);el(q,h,54,51,C.ink);el(q,h,47,44,'#fff');el(q+Math.sin(t*5)*12,h+12,19,20,C.ink)}
   x.save();x.translate(stalk?74*stalk:0,stalk?-24*stalk:0);x.rotate(stalk*.35);
-  x.beginPath();x.moveTo(-112,-204);x.quadraticCurveTo(-20,-330,130,-262);x.quadraticCurveTo(176,-236,186,-168);x.quadraticCurveTo(140,-226,100,-206);x.closePath();x.fillStyle='#7c4fb0';x.fill();
-  rr(-120,-222,232,34,17,C.cream);el(188,-160,22,22,C.cream);x.restore();
+  const hat=title?0:(S.night-1)%5,tall=S.mode==='cert'?.55:[1,1,.68,.7,.86][hat]; // tall hats are squeezed to stay clear of the number
+  x.translate(0,-200);x.scale(1,tall);x.translate(0,200);drawHat(hat);x.restore();
   // eyes
   const open=seek||laugh,ey=-92;
   for(const s of[-1,1]){
@@ -410,6 +521,7 @@ function draw(){
   x.save();x.setTransform(cv.width/W,0,0,cv.height/H,0,0);
   if(S.shake>0)x.translate(rnd(-9,9)*S.shake*2,rnd(-9,9)*S.shake*2);
   x.drawImage(rooms[(S.night-1)%5],0,0,W,H);
+  if(S.mode!=='title'&&S.night%5===0)fireworks(50,340,100,150,3,38);
   if(S.mode==='title'){
     drawMonster();drawBed();drawKid();
     txt('NO PEEKING!',360,118,86,C.kid,C.ink,24);txt('He counts to ten. He cheats.',360,204,34,C.cream);
@@ -421,8 +533,10 @@ function draw(){
   else{
     const late=S.mode==='play'&&!S.hidden?Math.max(0,Math.min(1,(S.c-7.6)/1.6)):0;
     if(late){x.fillStyle='rgba(120,8,30,'+(late*(.42+.14*Math.sin(S.time*(S.c>=9?17:11))))+')';x.fillRect(-20,-20,W+40,H+40);x.translate(rnd(-4,4)*late,rnd(-4,4)*late)}
-    drawNumber();drawMonster();drawBed();drawKid();lantern();
+    drawMonster();drawNumber();drawBed();drawCookies();drawKid();lantern();
     txt('NIGHT '+S.night,96,48,30,C.cream,C.ink,8,160);
+    cookiesOf(S.night).forEach((d,i)=>{x.globalAlpha=S.got[i]?1:.28;cookie(44+i*50,102,.95);x.globalAlpha=1});
+    drawExcuse();
     if(S.mode==='play'){
       if(S.t<2.1&&!S.msgT){panel(90,728,540,74);txt(nightCfg(S.night).title,360,766,32,C.cream,null,0,500)}
       const on=S.ev&&S.ev.phase==='on';
@@ -434,7 +548,7 @@ function draw(){
     }
     if(S.mode==='sweep')txt('READY OR NOT!',360,292,60,C.warm,C.ink,16);
     if(S.mode==='win'){panel(60,830,600,350);txt('SAFE!',360,900,92,C.green,null);
-      txt('Cheats caught: '+S.caughtN,360,982,36,C.cream,null);txt(S.night===5?'Now it is YOUR turn to count.':'Night '+S.night+' survived',360,1032,32,S.night===5?C.warm:C.cream,null);button(S.night===5?'FINAL NIGHT':'NEXT NIGHT',1112,C.green)}
+      txt('Cheats caught: '+S.caughtN+(S.night<6?'   Cookies: '+S.got.filter(Boolean).length+'/2':''),360,982,34,C.cream,null);txt(S.night===5?'Now it is YOUR turn to count.':'Night '+S.night+' survived',360,1032,32,S.night===5?C.warm:C.cream,null);button(S.night===5?'FINAL NIGHT':'NEXT NIGHT',1112,C.green)}
     if(S.mode==='caught'){panel(60,830,600,350);txt('GOTCHA!',360,900,88,C.fur,null);
       txt(S.why,360,972,36,C.cream,null,0,540);txt(S.why.includes('move')?'Let go BEFORE his eye opens.':'TAP him mid-cheat to turn back the count.',360,1026,29,C.warm,null,0,550);button('TRY AGAIN',1112)}
   }
@@ -564,8 +678,9 @@ function drawSwap(){
   const m=S.mode,p=posAt(S.d);
   const near=m==='swap'?Math.max(0,Math.min(1,(S.d/LEN-.62)/.3)):0;
   if(near){x.fillStyle='rgba(120,8,30,'+(near*(.36+.12*Math.sin(S.time*13)))+')';x.fillRect(-20,-20,W+40,H+40)}
-  drawNumber();
+  if(m==='end'||m==='swapten')fireworks(0,0,W,820,9,210);
   if(m==='end')drawMonster();else drawGiantKid();
+  drawNumber();
   drawBed();
   if(m==='swaplost')drawTucked();else if(m!=='end')drawMini();
   if(m==='swap'){
@@ -602,7 +717,7 @@ function drawSwap(){
 }
 
 /* ---------- the certificate: the reward for winning the final night ---------- */
-function certRank(){return S.cheats<4?'SNEAKY BEGINNER':S.cheats<6?'CERTIFIED CHEATER':'GRAND MASTER CHEATER'}
+function certRank(){return !S.skipped&&haul()===10?'THE COOKIE THIEF':S.cheats<4?'SNEAKY BEGINNER':S.cheats<6?'CERTIFIED CHEATER':'GRAND MASTER CHEATER'}
 function certPaw(a,b,s){x.save();x.translate(a,b);x.rotate(s*.12);el(0,0,56,50,C.ink);el(0,0,49,43,C.fur);for(let i=-1;i<2;i++)line([[i*20,8],[i*22,36]],C.fur2,6);x.restore()}
 function fitTxt(s,a,b,size,f,max){x.font='900 '+size+'px '+FONT;const w=x.measureText(s).width;txt(s,a,b,w>max?Math.floor(size*max/w):size,f,null)} // long names get smaller, not squashed
 function drawCert(){ // he holds it up himself
@@ -616,7 +731,7 @@ function drawCert(){ // he holds it up himself
   txt('counted to ten and cheated '+times(S.cheats)+'.',0,8,28,C.wall,null,0,500);
   x.beginPath();x.moveTo(-292,44);x.lineTo(292,44);x.lineTo(268,80);x.lineTo(292,116);x.lineTo(-292,116);x.lineTo(-268,80);x.closePath();x.fillStyle=C.fur;x.fill();
   txt(certRank(),0,82,38,C.cream,null,0,490);
-  txt(S.skipped?'Skipped nights 1 to 5. That counts too.':'Survived 5 nights. Caught him '+times(S.total)+'.',0,152,25,C.wall,null,0,500);
+  txt(S.skipped?'Skipped nights 1 to 5. That counts too.':'Caught him '+times(S.total)+'. Stole '+haul()+' of 10 cookies.',0,152,25,C.wall,null,0,500);
   // seal
   x.save();x.translate(0,245);
   x.beginPath();for(let i=0;i<=32;i++){const a=i/32*TAU,q=i%2?52:61;x.lineTo(Math.cos(a)*q,Math.sin(a)*q)}x.fillStyle=C.warm;x.fill();
@@ -632,6 +747,7 @@ function drawCert(){ // he holds it up himself
   certPaw(92,316,-1);certPaw(628,312,1);
 }
 function drawCertScreen(){
+  fireworks(0,0,W,1000,9,210);
   const k=Math.min(1,S.t/.45),up=1-Math.pow(1-k,3);
   x.save();x.translate(0,(1-up)*1100);drawCert();x.restore();
   if(S.t>.5){button(S.saved?'SAVE IT AGAIN':'SAVE CERTIFICATE',1078,C.kid);button(S.skipped?'PLAY FROM NIGHT 1':'ENDLESS MODE',1198,C.green)}
