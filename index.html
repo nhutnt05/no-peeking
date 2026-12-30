@@ -25,10 +25,10 @@ canvas{cursor:pointer;position:fixed;inset:0;margin:auto;display:block;touch-act
 <body>
 <canvas id="c" width="720" height="1280" aria-label="No Peeking! Hold to sneak, tap the monster when he peeks."></canvas>
 <form id="who" method="dialog" onsubmit="return false" autocomplete="off" hidden>
-<label for="name">WHO GOES THERE?</label>
+<label for="name">WHO CHEATED?</label>
 <input id="name" type="text" maxlength="14" placeholder="Your name" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="go">
-<button type="submit">PLAY</button>
-<p>For your certificate. Blank is fine too.</p>
+<button type="submit">SIGN IT!</button>
+<p>It goes on your certificate. Blank is fine too.</p>
 </form>
 <script src="voice.js"></script>
 <script>
@@ -663,7 +663,7 @@ function draw(){
   if(S.mode==='title'){
     drawMonster();drawBed();drawKid();
     txt('NO PEEKING!',360,118,86,C.kid,C.ink,24);txt('He counts to ten. He cheats.',360,204,34,C.cream);
-    if(!S.asking)txt('TAP TO START',400,1085+Math.sin(S.time*5)*6,48,C.kid,C.ink,16,400);
+    txt('TAP TO START',400,1085+Math.sin(S.time*5)*6,48,C.kid,C.ink,16,400);
     if(best)txt('Best: night '+best,360,1246,28);
     rr(18,12,270,46,16,C.ink);txt('SKIP TO FINALE >',153,37,25,C.warm,null,0,240);
   }else if(S.mode==='cert')drawCertScreen();
@@ -854,7 +854,7 @@ function drawSwap(){
     txt(S.t<.8?'READY OR NOT!':'FOUND YOU!',360,292,64,C.warm,C.ink,18);
   }
   txt('FINAL NIGHT',122,48,30,C.warm,C.ink,8,210);
-  if(m==='end'){panel(60,830,600,350);txt('YOU WIN!',360,896,84,C.green,null);
+  if(m==='end'&&!S.asking){panel(60,830,600,350);txt('YOU WIN!',360,896,84,C.green,null);
     txt('You cheated '+S.cheats+(S.cheats===1?' time.':' times.'),360,974,38,C.cream,null);txt('Your "ten seconds" took '+S.real.toFixed(1)+'s',360,1024,34,C.warm,null,0,540);button('GET MY CERTIFICATE',1112,C.green)}
   if(m==='swaplost'){panel(312,830,392,350);txt('HE GOT IN!',508,886,54,C.fur,null,0,350);txt('Peek while he tiptoes.',508,956,27,C.cream,null,0,350);txt('Let go when he turns.',508,998,27,C.warm,null,0,350);
     const b=Math.sin(S.time*5)*1.6;rr(338,1064+b,340,86,28,C.kid);txt('TRY AGAIN',508,1110+b,38,C.ink,null,0,310)}
@@ -935,10 +935,10 @@ who.addEventListener('submit',e=>{
 
 /* ---------- input ---------- */
 function advance(){
-  if(S.mode==='title'){askName(()=>startNight(1));return true}
+  if(S.mode==='title'){S.skipped=false;startNight(1);return true}
   if(S.mode==='win'&&S.t>.6){if(S.night===5){S.skipped=false;startSwap()}else startNight(S.night+1);return true}
   if(S.mode==='swaplost'&&S.t>.9){startSwap();return true}
-  if(S.mode==='end'&&S.t>.9){S.mode='cert';S.t=0;S.saved=false;sfx('win');burst(360,420,C.warm,30);return true}
+  if(S.mode==='end'&&S.t>.9){askName(()=>{S.mode='cert';S.t=0;S.saved=false;sfx('win');burst(360,420,C.warm,30)});return true}
   if(S.mode==='cert'&&S.t>.9){startNight(S.skipped?1:6);return true}
   if(S.mode==='caught'&&S.t>.9){startNight(S.night);return true}
   return S.mode!=='play'&&S.mode!=='swap';
@@ -966,7 +966,7 @@ function certTap(e){
 }
 window.addEventListener('pointerup',()=>{
   const go=titleTap;titleTap='';if(!go||S.mode!=='title')return;
-  if(go==='finale')askName(()=>{S.skipped=true;startSwap()});else advance();
+  audioOn();if(go==='finale'){S.skipped=true;startSwap()}else advance();
 });
 const up=e=>{holds.delete(e.pointerId);audioOn()};
 for(const n of['pointerup','pointercancel','lostpointercapture'])window.addEventListener(n,up);
