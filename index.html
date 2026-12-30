@@ -87,10 +87,11 @@ const rnd=(a,b)=>a+Math.random()*(b-a);
 
 function startNight(n){
   Object.assign(S,{mode:'play',t:0,night:n,c:1,d:0,ev:null,evT:0,wrong:0,fails:S.mode==='caught'?S.fails+1:0,maxC:1,lateT:0,next:n===1?1.9:rnd(1.3,1.9),idx:0,blush:0,cool:0,
-    caughtN:0,hidden:false,why:'',parts:[],msg:'',msgT:0,pop:1,back:0,got:[],grabT:0,excT:0,exc:''});
+    caughtN:0,hidden:false,why:'',parts:[],msg:'',msgT:0,pop:1,back:0,got:[],grabT:0,excT:0,exc:'',real:0,movedAt:-9,phew:0});
   if(n===1)jar.fill(0);
   say('1');
 }
+const buzz=n=>{if(!S.muted&&navigator.vibrate)try{navigator.vibrate(n)}catch(e){}};
 function setMsg(m,t=1.1){S.msg=m;S.msgT=t}
 function burst(px,py,col,n=14){for(let i=0;i<n;i++)S.parts.push({x:px,y:py,vx:rnd(-330,330),vy:rnd(-520,-80),t:rnd(.5,1),col,r:rnd(5,13)})}
 
@@ -100,7 +101,7 @@ function accuse(){
   if(e&&e.phase==='on'){
     S.c=Math.max(1,S.c-1); S.back=1; S.blush=.45; S.wrong=0; S.ev=null; S.caughtN++; S.total++; S.learned=true;
     S.next=gap(); S.pop=1; S.shake=.25; burst(360,470,C.warm,18);
-    setMsg(['CHEATER!','CAUGHT YOU!','NO PEEKING!','BUSTED!'][S.caughtN%4]); sfx('catch');
+    setMsg(['CHEATER!','CAUGHT YOU!','NO PEEKING!','BUSTED!'][S.caughtN%4]); sfx('catch');buzz(35);
     const x3=EXCUSES[e.k],ex=x3[told[e.k]++%x3.length];S.exc=ex[1];S.excL=S.excT=Math.max(1.2,clips['m'+ex[0]]?clips['m'+ex[0]].duration+.05:1.35);say(ex[0]);
   }else{
     // wrong or early: each mistake in a row costs more, so mashing never pays
@@ -110,12 +111,12 @@ function accuse(){
   }
 }
 function gap(){const g=nightCfg(S.night).gap;return rnd(g[0],g[1])}
-function lose(why){S.mode='caught';S.t=0;S.why=why;S.shake=.5;S.ev=null;sfx('lose');say('gotcha')}
+function lose(why){S.mode='caught';S.t=0;S.why=why;S.shake=.5;S.ev=null;sfx('grab');sfx('lose');buzz([40,60,120]);say('gotcha')}
 
 /* ---------- simulation ---------- */
 function update(dt){
   S.time+=dt;S.t+=dt;
-  for(const k of ['shake','flash','cool','msgT','excT'])S[k]=Math.max(0,S[k]-dt);
+  for(const k of ['shake','flash','cool','msgT','excT','phew'])S[k]=Math.max(0,S[k]-dt);
   S.pop=Math.max(0,S.pop-dt*4);S.back=Math.max(0,S.back-dt*1.4);
   for(const p of S.parts){p.t-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=1300*dt}
   S.parts=S.parts.filter(p=>p.t>0);
@@ -134,7 +135,7 @@ function play(dt){
   const teachStop=!S.learned&&S.ev&&S.ev.phase==='on';
   const moving=(holds.size>0||keyHold)&&!S.hidden&&!teachStop;
   if(moving){
-    S.d+=speed(S.night)*(1+MERCY*Math.min(4,S.fails))*dt;S.moveT+=dt;S.sneaked=true;
+    S.movedAt=S.t;S.d+=speed(S.night)*(1+MERCY*Math.min(4,S.fails))*dt;S.moveT+=dt;S.sneaked=true;
     if(S.d>=LEN){S.d=LEN;S.hidden=true;S.ev=null;S.blush=0;setMsg('HIDDEN!',1);sfx('hide');burst(132,1130,C.kid,12)}
   }
   if(!S.hidden){ // standing still on a cookie grabs it
@@ -149,6 +150,7 @@ function play(dt){
     const e=S.ev;S.evT+=dt;
     if(e.phase==='tell'){if(S.evT>=e.tell){e.phase='on';S.evT=0;sfx('peek')}}
     else{
+      if((e.k==='peek'||e.k==='stalk')&&!e.phew&&S.evT>.2&&!moving){e.phew=true;if(S.learned&&S.t-S.movedAt<.42){S.phew=.9;sfx('phew')}}
       const win=cfg.win,teach=!S.learned;if(teach)rate=0; // the first peek waits for the player
       if((e.k==='peek'||e.k==='stalk')&&moving&&S.evT>.17&&!teach) return lose('He saw you move!');
       if(e.k==='rush') rate=RATE*cfg.rush;
@@ -161,6 +163,7 @@ function play(dt){
     S.next-=dt;
     if(S.next<=0&&S.c<9.1){let k=cfg.ev[S.idx++%cfg.ev.length];if(k==='skip'&&S.c>7.4)k='peek';S.ev={k,phase:'tell',tell:cfg.tell*(S.learned?rnd(.8,1.6):1)};S.evT=0;sfx('tell')}
   }
+  if(S.hidden)S.real+=dt*rate/RATE;else if(rate>0||S.blush>0)S.real+=dt; // once hidden, the rest is counted honestly
   S.c+=rate*dt;
   if(!S.hidden){S.maxC=Math.max(S.maxC,S.c);if(S.c>=8){S.lateT-=dt;if(S.lateT<=0){sfx('heart');S.lateT=S.c>=9?.36:.55}}}
   const now=Math.floor(S.c);
@@ -193,6 +196,8 @@ function sfx(n){
   if(n==='tell'){tone(300,420,.12);tone(420,300,.14,'triangle',.25,.13)}
   if(n==='peek'){tone(500,1100,.16,'triangle',.3)}
   if(n==='catch'){[523,659,784,1046].forEach((f,i)=>tone(f,f,.14,'triangle',.3,i*.06));puff(900,.25,.3)}
+  if(n==='phew'){puff(1500,.28,.16)}
+  if(n==='grab'){puff(700,.16,.5);tone(180,620,.16,'triangle',.35)}
   if(n==='wrong'){tone(220,120,.25,'triangle',.4)}
   if(n==='cookie'){puff(2600,.07,.4);tone(660,990,.12,'triangle',.3,.03);tone(990,1320,.12,'triangle',.25,.11)}
   if(n==='hide'){puff(500,.3,.5);tone(400,800,.2)}
@@ -324,8 +329,8 @@ function felt(w,h,ox,oy,fn,d=1,shadow=10,k=1){
 }
 /* the same for things that move: grain and light only, redone every frame */
 const moving={};
-function live(key,w,h,ox,oy,fn,k=1,rough=1){
-  const[c,g]=moving[key]||(moving[key]=sheet(w,h));g.clearRect(0,0,w,h);g.save();g.translate(ox,oy);onto(g,fn);g.restore();clothe(c,g,w,h,k,rough);x.drawImage(c,-ox,-oy,w,h);
+function live(key,w,h,ox,oy,fn,k=1,rough=1,q=Q){
+  const[c,g]=moving[key]||(moving[key]=sheet(w,h,q));g.clearRect(0,0,w,h);g.save();g.translate(ox,oy);onto(g,fn);g.restore();clothe(c,g,w,h,k,rough);x.drawImage(c,-ox,-oy,w,h);
 }
 /* hair by hair */
 function tuft(g,a,b,z,l,w,f){const c=Math.cos(z),s=Math.sin(z),bend=(a*7.3+b*3.1)%1*.5-.25,tx=a+Math.cos(z+bend)*l,ty=b+Math.sin(z+bend)*l;g.fillStyle=f;g.beginPath();g.moveTo(a-s*w,b+c*w);g.quadraticCurveTo(a+c*l*.55-s*w*.8,b+s*l*.55+c*w*.8,tx,ty);g.quadraticCurveTo(a+c*l*.55+s*w*.8,b+s*l*.55-c*w*.8,a+s*w,b-c*w);g.fill()}
@@ -465,12 +470,21 @@ function drawBed(){ // the hiding place
   if(S.hidden&&S.mode!=='sweep'){const b=Math.sin(S.time*9)>.93?1:8;el(130,1096,6,b*.8,C.ink);el(156,1096,6,b*.8,C.ink)}
   if(!S.hidden&&S.mode==='play'){const y=1032+Math.sin(S.time*6)*8;for(const[o,w]of[[C.ink,20],[C.kid,10]]){line([[134,y-26],[134,y+14]],o,w);line([[118,y],[134,y+16],[150,y]],o,w)}}
 }
+function grip(){ // where his paw is while he grabs you: down in a flash, then up beside his face
+  const p=posAt(S.d),s=p.x>360?1:-1,t=S.t,a=Math.min(1,t/.15),b=Math.max(0,Math.min(1,(t-.2)/.34)),e=1-Math.pow(1-b,3)*(1-b*1.6);
+  const sx=360+s*196,sy=656,kx=p.x,ky=p.y-46,hx=360+s*236+Math.sin(S.time*3)*8,hy=560+Math.sin(S.time*9)*7,q=1-Math.pow(1-a,3);
+  return{s,x:b>0?mix(kx,hx,e):mix(sx,kx,q),y:b>0?mix(ky,hy,e):mix(sy,ky,q),sx,sy,held:t>=.15,up:e};
+}
+function drawGrab(){
+  const g=grip();arm([[g.sx,g.sy],[mix(g.sx,g.x,.5)+g.s*46*(1-g.up*.4),mix(g.sy,g.y,.5)+26*g.up],[g.x,g.y]],0);
+  x.save();x.translate(g.x,g.y);x.scale(g.s,1);x.rotate(Math.sin(S.time*3)*.05);put(pawFur[0],0,0,190,180);x.restore();
+}
 function drawKid(){
   if(S.hidden)return;
-  const p=posAt(S.d),mv=(holds.size>0||keyHold)&&S.mode==='play',s=mv?Math.sin(S.moveT*18):0;
+  const got=S.mode==='caught'&&grip().held,g=got&&grip(),p=got?{x:g.x,y:g.y+92,seg:g.s>0?3:0}:posAt(S.d),mv=(holds.size>0||keyHold)&&S.mode==='play',s=mv?Math.sin(S.moveT*18):got?Math.sin(S.time*26):0;
   const dir=p.seg===3?-1:1,scared=S.mode==='caught'||S.mode==='sweep'||(S.ev&&S.ev.phase==='on'),D='#e2b426';
-  el(p.x,p.y+18,34,7,'rgba(5,4,24,.45)');
-  x.save();x.translate(p.x,p.y+16-Math.abs(s)*6);x.scale(dir,1);
+  if(!got)el(p.x,p.y+18,34,7,'rgba(5,4,24,.45)');
+  x.save();x.translate(p.x,p.y+16-(got?0:Math.abs(s)*6));if(got){x.translate(0,-120);x.rotate(Math.sin(S.time*5)*.13);x.scale(1.2,1.2);x.translate(0,120)}x.scale(dir,1);
   live('kid',110,170,55,150,()=>{
     line([[-9,-26],[-11+s*11,-4]],D,14);line([[9,-26],[11-s*11,-4]],D,14);el(-9+s*11,-3,11,7,'#8fe3ff');el(13-s*11,-3,11,7,'#8fe3ff'); // slippers
     line(scared?[[-18,-52],[-34,-80]]:[[-16,-50],[-28,-34+s*5]],D,12);
@@ -514,11 +528,15 @@ function drawCookies(){
 }
 function drawExcuse(){ // his excuse, in a speech bubble under his mouth
   if(!(S.excT>0)||S.mode!=='play')return;
-  const k=Math.min(1,(S.excL-S.excT)*9+.1,S.excT*8),w=Math.min(600,150+S.exc.length*21);
-  x.save();x.translate(360,752);x.scale(k,k);x.rotate(-.02);
+  const k=Math.min(1,(S.excL-S.excT)*9+.1,S.excT*8);
+  bubble(S.exc,k,752);
+}
+function bubble(s,k,y){
+  const w=Math.min(600,150+s.length*21);
+  x.save();x.translate(360,y);x.scale(k,k);x.rotate(-.02);
   const tail=o=>{x.beginPath();x.moveTo(-26-o,-34);x.lineTo(6,-84-o*1.6);x.lineTo(30+o,-34);x.closePath()};
   tail(8);x.fillStyle=C.ink;x.fill();rr(-w/2-8,-50,w+16,100,34,C.ink);rr(-w/2,-42,w,84,28,'#fff');tail(0);x.fillStyle='#fff';x.fill();
-  txt(S.exc,0,4,37,C.ink,null,0,w-36);x.restore();
+  txt(s,0,4,37,C.ink,null,0,w-36);x.restore();
 }
 
 /* a new hat every night; the eye on a stalk hides under all of them */
@@ -549,7 +567,12 @@ function drawHat(n){
 
 const hats=lazy(5,n=>felt(480,360,230,400,()=>drawHat(n),1.5,7,.8));
 (function rest(){setTimeout(()=>{const f=later.shift();if(f){f();rest()}},90)})();
+const pose={t:-1,v:{}};
+function ease(k,to,rate=30){ // moves towards a pose, and jumps there after a pause
+  const v=pose.v;if(!(k in v)||!(pose.dt>0&&pose.dt<.2))return v[k]=to;return v[k]+=(to-v[k])*(1-Math.exp(-pose.dt*rate));
+}
 function drawMonster(){
+  pose.dt=S.time-pose.t;pose.t=S.time;
   const e=S.ev,k=e&&e.k,tell=e&&e.phase==='tell',on=e&&e.phase==='on',t=S.time;
   const seek=S.mode==='sweep'||S.mode==='win',laugh=S.mode==='caught'||S.mode==='end'||S.mode==='cert',blush=S.blush>0,title=S.mode==='title',red=blush?1:0;
   const peek=on&&k==='peek'||(title&&Math.sin(t*1.5)>.35);
@@ -563,7 +586,7 @@ function drawMonster(){
   x.globalAlpha=1-late;el(0,264-by,226,20,'rgba(5,4,24,.34)');el(0,262-by,180,13,'rgba(5,4,24,.4)');x.globalAlpha=1;
   horns();put(coat(red),0,0,560,610);
   // the hat, and the eye beneath it
-  const stalk=(tell&&k==='stalk')?.35+.1*Math.sin(t*30):(on&&k==='stalk')?1:0;
+  let stalk=(tell&&k==='stalk')?.35+.1*Math.sin(t*30):(on&&k==='stalk')?1:0;stalk=ease('stalk',stalk);if(stalk<.02)stalk=0;
   if(stalk){const h=-215-stalk*50,q=-stalk*150;arm([[-20,-196],[q*.6,h+6],[q,h]],red);put(eyeball,q,h,142,142);put(iris,q+Math.sin(t*5)*10,h+12,56,56)}
   x.save();x.translate(stalk?74*stalk:0,stalk?-24*stalk:0);x.rotate(stalk*.35);
   const hat=title?0:(S.night-1)%5,tall=S.mode==='cert'?.55:[1,1,.68,.7,.86][hat]; // tall hats are squeezed to stay clear of the number
@@ -576,7 +599,7 @@ function drawMonster(){
     else{put(eyeball,px,ey,150,150);const lx=seek?Math.sin(S.t*2.7)*24:on?Math.max(-20,Math.min(20,(kid.x-360-px)/12)):s*-6,ly=seek?14:20;put(iris,px+lx,ey+ly,70,70)}
   }
   // brows
-  const bw=tell||on?-16:blush?14:0;for(const s of[-1,1]){line([[s*32,ey-60-bw*.8],[s*120,ey-64+bw]],'rgba(70,6,32,.35)',26);line([[s*34,ey-64-bw*.8],[s*118,ey-68+bw]],red?'#a8123c':'#a42a3c',20);line([[s*42,ey-68-bw*.7],[s*108,ey-72+bw*.8]],red?'#d63a5c':'#cf4a4c',6)}
+  const bw=ease('brow',tell||on?-16:blush?14:0,18);for(const s of[-1,1]){line([[s*32,ey-60-bw*.8],[s*120,ey-64+bw]],'rgba(70,6,32,.35)',26);line([[s*34,ey-64-bw*.8],[s*118,ey-68+bw]],red?'#a8123c':'#a42a3c',20);line([[s*42,ey-68-bw*.7],[s*108,ey-72+bw*.8]],red?'#d63a5c':'#cf4a4c',6)}
   // mouth
   if(laugh||seek){const m=x.createLinearGradient(0,20,0,130);m.addColorStop(0,'#2e0518');m.addColorStop(1,'#7a1838');x.save();x.beginPath();x.moveTo(-108,16);x.quadraticCurveTo(0,30,108,16);x.quadraticCurveTo(96,laugh?112:84,0,laugh?112:84);x.quadraticCurveTo(-96,laugh?112:84,-108,16);x.closePath();x.fillStyle=m;x.fill();x.clip();
     el(6,laugh?112:92,52,30,'#e8506e');el(-4,laugh?104:86,20,9,'rgba(255,255,255,.22)');for(const a of[-72,-27,27,70]){x.beginPath();x.moveTo(a-19,12);x.lineTo(a+19,12);x.quadraticCurveTo(a+12,42,a,56);x.quadraticCurveTo(a-12,42,a-19,12);const l=x.createLinearGradient(a-16,0,a+18,0);l.addColorStop(0,'#fffdf4');l.addColorStop(1,'#dcc29a');x.fillStyle=l;x.fill()}x.restore()}
@@ -592,11 +615,13 @@ function drawMonster(){
     else if(peek&&s===1){hx=108;hy=ey+92;rot=.3}
     else if(tell&&k==='peek'&&s===1){hy+=18+Math.sin(t*28)*8}
     if(seek&&s===1){hx=222;hy=60}
+    if(S.mode==='caught'&&s===grip().s)continue; // that arm is busy
+    hx=ease('hx'+s,hx);hy=ease('hy'+s,hy);rot=ease('rot'+s,rot);
     const bend=[[s*196,96],[s*(open?236:206),hy+52],[hx,hy]];
     line(bend.map(q=>[q[0]+3,q[1]+10]),'rgba(70,6,32,.28)',74);el(hx+3,hy+12,72,62,'rgba(70,6,32,.3)');arm(bend,red);
     x.save();x.translate(hx,hy);x.rotate(rot);x.scale(s,1);put(pawFur[red],0,0,190,180);x.restore();
   }
-  if(seek){const l=x.createRadialGradient(222,142,6,222,142,110);l.addColorStop(0,'rgba(255,220,120,.7)');l.addColorStop(1,'rgba(255,220,120,0)');x.fillStyle=l;x.fillRect(112,32,220,220);line([[222,60],[222,104]],'#c98a35',8);rr(190,102,64,78,14,'#7a4a30');rr(198,110,48,62,10,'#ffd36b');el(222,144,13,18,'#fff8dc')}
+  if(seek){x.save();x.translate(pose.v.hx1-222,pose.v.hy1-60);const l=x.createRadialGradient(222,142,6,222,142,110);l.addColorStop(0,'rgba(255,220,120,.7)');l.addColorStop(1,'rgba(255,220,120,0)');x.fillStyle=l;x.fillRect(112,32,220,220);line([[222,60],[222,104]],'#c98a35',8);rr(190,102,64,78,14,'#7a4a30');rr(198,110,48,62,10,'#ffd36b');el(222,144,13,18,'#fff8dc');x.restore()}
   x.restore();
 }
 function drawNumber(){
@@ -623,6 +648,7 @@ function lantern(){
   el(tx,ty,118,104,'rgba(255,196,94,.2)');x.restore();
 }
 function button(s,y,col=C.kid){const b=Math.sin(S.time*5)*4;rr(110,y-48+8,500,96,30,C.ink);rr(110,y-48+b*.4,500,96,30,col);rr(122,y-41+b*.4,476,30,15,'rgba(255,255,255,.28)');txt(s,360,y+4+b*.4,40,C.ink,null,0,450)}
+const rise=d=>{const k=Math.max(0,Math.min(1,(S.t-d)/.24));x.translate(0,480*Math.pow(1-k,3))};
 function panel(a,b,w,h){rr(a+7,b+9,w,h,28,'rgba(6,9,30,.6)');rr(a,b,w,h,28,'#2b3a78');rr(a+4,b+4,w-8,h-8,25,'#121b45')}
 
 function draw(){
@@ -642,7 +668,8 @@ function draw(){
   else{
     const late=S.mode==='play'&&!S.hidden?Math.max(0,Math.min(1,(S.c-7.6)/1.6)):0;
     if(late){x.fillStyle='rgba(120,8,30,'+(late*(.42+.14*Math.sin(S.time*(S.c>=9?17:11))))+')';x.fillRect(-20,-20,W+40,H+40);x.translate(rnd(-4,4)*late,rnd(-4,4)*late)}
-    drawMonster();drawNumber();drawBed();eyebeam();drawCookies();drawKid();lantern();
+    drawMonster();drawNumber();drawBed();eyebeam();drawCookies();if(S.mode==='caught')drawGrab();drawKid();lantern();
+    if(S.phew>0&&S.mode==='play'){const p=posAt(S.d);x.globalAlpha=Math.min(1,S.phew*3);txt('PHEW!',Math.max(90,Math.min(630,p.x)),p.y-150-(.9-S.phew)*26,36,C.green,C.ink,10);x.globalAlpha=1}
     txt('NIGHT '+S.night,96,48,30,C.cream,C.ink,8,160);
     cookiesOf(S.night).forEach((d,i)=>{x.globalAlpha=S.got[i]?1:.28;cookie(44+i*50,102,.95);x.globalAlpha=1});
     drawExcuse();
@@ -656,10 +683,10 @@ function draw(){
       if(S.msgT>0)txt(S.msg,360,300,58,S.msg.includes('+')||S.msg.includes('OOPS')?C.fur:C.kid,C.ink,16);
     }
     if(S.mode==='sweep')txt('READY OR NOT!',360,292,60,C.warm,C.ink,16);
-    if(S.mode==='win'){panel(60,830,600,350);txt('SAFE!',360,900,92,C.green,null);
-      txt('Cheats caught: '+S.caughtN+(S.night<6?'   Cookies: '+S.got.filter(Boolean).length+'/2':''),360,982,34,C.cream,null);txt(S.night===5?'Now it is YOUR turn to count.':'Night '+S.night+' survived',360,1032,32,S.night===5?C.warm:C.cream,null);button(S.night===5?'FINAL NIGHT':'NEXT NIGHT',1112,C.green)}
-    if(S.mode==='caught'){panel(60,830,600,350);txt('GOTCHA!',360,900,88,C.fur,null);
-      txt(S.why,360,972,36,C.cream,null,0,540);txt(S.why.includes('move')?'Let go BEFORE his eye opens.':'TAP him mid-cheat to turn back the count.',360,1026,29,C.warm,null,0,550);button('TRY AGAIN',1112)}
+    if(S.mode==='win'){bubble(['Hmm. Nobody here.','Must be the wind.','That blanket has EYES.','I give up!','Fine. YOU count!'][S.night>5?S.night%4:S.night-1],Math.min(1,S.t*7),764);x.save();rise(0);panel(60,830,600,350);txt('SAFE!',360,900,92,C.green,null);
+      txt('Cheats caught: '+S.caughtN+(S.night<6?'   Cookies: '+S.got.filter(Boolean).length+'/2':''),360,982,34,C.cream,null);txt((S.real>10.3?'You made his ten last ':'His "ten seconds" took ')+S.real.toFixed(1)+'s',360,1032,32,C.warm,null,0,540);button(S.night===5?'FINAL NIGHT':'NEXT NIGHT',1112,C.green);x.restore()}
+    if(S.mode==='caught'){x.save();rise(.5);panel(60,830,600,350);txt('GOTCHA!',360,900,88,C.fur,null);
+      txt(!S.why.includes('move')&&S.real<9.6?'His "ten seconds" took '+S.real.toFixed(1)+'s!':S.why,360,972,36,C.cream,null,0,540);txt(S.why.includes('move')?'Let go BEFORE his eye opens.':'TAP him mid-cheat to turn back the count.',360,1026,29,C.warm,null,0,550);button('TRY AGAIN',1112);x.restore()}
   }
   for(const p of S.parts){x.globalAlpha=Math.min(1,p.t*2);x.fillStyle=p.col;x.fillRect(p.x-p.r/2,p.y-p.r/2,p.r,p.r)}x.globalAlpha=1;
   wipe();
@@ -675,7 +702,7 @@ function draw(){
 const SW={v:450,back:40,walk:[.8,1.5],tell:[.42,.7],look:[.75,1.15],skips:2,mercy:.05};
 function startSwap(){
   Object.assign(S,{mode:'swap',t:0,night:5,c:1,d:0,ev:null,st:'walk',stT:0,stL:1.2,peek:false,peekT:0,shut:0,lock:false,dark:1,skips:SW.skips,cheats:0,
-    fails:S.mode==='swaplost'?S.fails+1:0,blush:0,cool:0,wrong:0,caughtN:0,hidden:false,why:'',parts:[],msg:'',msgT:0,pop:1,back:0,lateT:0,stepT:0});
+    fails:S.mode==='swaplost'?S.fails+1:0,blush:0,cool:0,wrong:0,caughtN:0,hidden:false,why:'',parts:[],msg:'',msgT:0,pop:1,back:0,lateT:0,stepT:0,real:0});
   if(S.teach===undefined)S.teach=0; // 0: hold to peek, 1: let go, 2: skip a number, 3: knows it all
   sayKid('1');
 }
@@ -718,6 +745,7 @@ function swapPlay(dt){
       if(S.stT>=S.stL)turn('walk',SW.walk);
     }
   }
+  if(rate>0)S.real+=dt;
   S.c+=rate*dt;
   const now=Math.floor(S.c);
   if(S.c>=10){S.c=10;S.pop=1;S.mode='swapten';S.t=0;S.dark=0;sfx('ten');sayKid('ready');return}
@@ -761,7 +789,7 @@ function drawGiantKid(){
     line([[s*140,120],elb,[hx,hy]],'#c9971c',56);line([[s*140,120],elb,[hx,hy]],C.kid,46);
     x.save();x.translate(hx,hy);x.rotate(rot);el(0,3,60,56,'#d49a66');el(0,0,56,52,C.skin);for(let i=-1;i<2;i++)line([[i*24,-46],[i*21,-12]],'#e8b27f',5);x.restore();
   }
-  },.75,.4);
+  },.75,.4,1.15);
   x.restore();
 }
 function drawMini(){
@@ -823,7 +851,7 @@ function drawSwap(){
   }
   txt('FINAL NIGHT',122,48,30,C.warm,C.ink,8,210);
   if(m==='end'){panel(60,830,600,350);txt('YOU WIN!',360,896,84,C.green,null);
-    txt('You cheated '+S.cheats+(S.cheats===1?' time.':' times.'),360,974,38,C.cream,null);txt('He is so proud of you.',360,1024,34,C.warm,null);button('GET MY CERTIFICATE',1112,C.green)}
+    txt('You cheated '+S.cheats+(S.cheats===1?' time.':' times.'),360,974,38,C.cream,null);txt('Your "ten seconds" took '+S.real.toFixed(1)+'s',360,1024,34,C.warm,null,0,540);button('GET MY CERTIFICATE',1112,C.green)}
   if(m==='swaplost'){panel(312,830,392,350);txt('HE GOT IN!',508,886,54,C.fur,null,0,350);txt('Peek while he tiptoes.',508,956,27,C.cream,null,0,350);txt('Let go when he turns.',508,998,27,C.warm,null,0,350);
     const b=Math.sin(S.time*5)*1.6;rr(338,1064+b,340,86,28,C.kid);txt('TRY AGAIN',508,1110+b,38,C.ink,null,0,310)}
 }
@@ -840,7 +868,7 @@ function drawCert(){ // he holds it up himself
   x.lineWidth=7;x.strokeStyle=C.fur;x.strokeRect(-283,-323,566,636);x.lineWidth=3;x.strokeStyle=C.warm;x.strokeRect(-270,-310,540,610);
   txt('CERTIFICATE',0,-248,66,C.ink,null,0,500);txt('OF CHEATING',0,-190,42,C.fur2,null,0,500);
   txt('This proves that',0,-134,25,C.wall,null);fitTxt(player.toLocaleUpperCase()||'YOU',0,-74,84,C.ink,490);line([[-130,-26],[130,-26]],C.ink,5);
-  txt('counted to ten and cheated '+times(S.cheats)+'.',0,8,28,C.wall,null,0,500);
+  txt(S.real?'counted to ten in '+S.real.toFixed(1)+'s, cheating '+times(S.cheats)+'.':'counted to ten and cheated '+times(S.cheats)+'.',0,8,28,C.wall,null,0,500);
   x.beginPath();x.moveTo(-292,44);x.lineTo(292,44);x.lineTo(268,80);x.lineTo(292,116);x.lineTo(-292,116);x.lineTo(-268,80);x.closePath();x.fillStyle=C.fur;x.fill();
   txt(certRank(),0,82,38,C.cream,null,0,490);
   txt(S.skipped?'Skipped nights 1 to 5. That counts too.':'Caught him '+times(S.total)+'. Stole '+haul()+' of 10 cookies.',0,152,25,C.wall,null,0,500);
